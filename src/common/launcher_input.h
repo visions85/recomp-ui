@@ -22,7 +22,16 @@ typedef struct {
     char     guid[40];  // SDL_JoystickGetGUIDString (persists across reconnects)
     int      has_gyro;  // bool: angular-rate sensor opened and enabled
     float    gyro_z;    // radians/second around the controller face normal
+    int      family;    // LNG_PAD_FAMILY_*: whose button glyphs to show
 } LauncherPad;
+
+// Controller families for button labels. PlayStation pads show the
+// cross/circle/square/triangle shapes; everything else keeps SDL's names.
+#define LNG_PAD_FAMILY_GENERIC 0
+#define LNG_PAD_FAMILY_PS3     3
+#define LNG_PAD_FAMILY_PS4     4
+#define LNG_PAD_FAMILY_PS5     5
+#define LNG_PAD_FAMILY_IS_PS(f) ((f) >= LNG_PAD_FAMILY_PS3 && (f) <= LNG_PAD_FAMILY_PS5)
 
 // Fill `out` (capacity `max`) with the gamepads SDL currently sees. Returns the
 // count. `enable_gyro` is a game/build capability: when 0, sensors are neither

@@ -19,6 +19,7 @@
 #include "launcher_theme_overrides.h"
 #include "launcher_gl.h"
 #include "launcher_input.h"
+#include "pad_glyphs.h"
 #include "launcher_netplay_delay.h"
 #include "launcher_files.h"
 #include "launcher_directory_url.h"
@@ -6545,19 +6546,53 @@ static int button_mask_count(uint32_t mask) {
     return n;
 }
 
-void settings_pad_label(int binding, char* out, size_t capacity) {
+/* PlayStation face buttons travel through labels as glyph bytes
+ * (pad_glyphs.h) and are drawn as shapes by pad_glyph_button. */
+
+static const char* ps_pad_button_label(int code, int family) {
+    static const char kCross[] = {PAD_GLYPH_CROSS, 0}, kCircle[] = {PAD_GLYPH_CIRCLE, 0},
+                      kSquare[] = {PAD_GLYPH_SQUARE, 0}, kTriangle[] = {PAD_GLYPH_TRIANGLE, 0};
+    const char* name = SDL_GetGamepadStringForButton((LNG_GamepadButton)code);
+    if (!name || !name[0]) return "button";
+    if (!std::strcmp(name, "a")) return kCross;
+    if (!std::strcmp(name, "b")) return kCircle;
+    if (!std::strcmp(name, "x")) return kSquare;
+    if (!std::strcmp(name, "y")) return kTriangle;
+    if (!std::strcmp(name, "back"))
+        return family == LNG_PAD_FAMILY_PS5 ? "create" :
+               family == LNG_PAD_FAMILY_PS4 ? "share" : "select";
+    if (!std::strcmp(name, "start"))
+        return family == LNG_PAD_FAMILY_PS3 ? "start" : "options";
+    if (!std::strcmp(name, "guide")) return "PS";
+    if (!std::strcmp(name, "leftstick")) return "L3";
+    if (!std::strcmp(name, "rightstick")) return "R3";
+    if (!std::strcmp(name, "leftshoulder")) return "L1";
+    if (!std::strcmp(name, "rightshoulder")) return "R1";
+    return name;
+}
+
+static const char* pad_button_label_for(int code, int family) {
+    return LNG_PAD_FAMILY_IS_PS(family) ? ps_pad_button_label(code, family)
+                                        : settings_pad_button_label(code);
+}
+
+void settings_pad_label(int binding, char* out, size_t capacity, int family = 0) {
     if (!out || !capacity) return;
     const char* name = nullptr;
     char text[96] = {};
     if (RECOMP_LAUNCHER_PAD_IS_BUTTON(binding)) {
         int code = RECOMP_LAUNCHER_PAD_BUTTON_CODE(binding);
-        snprintf(text, sizeof text, "%s", settings_pad_button_label(code));
+        snprintf(text, sizeof text, "%s", pad_button_label_for(code, family));
     } else if (RECOMP_LAUNCHER_PAD_IS_AXIS(binding)) {
         int code = RECOMP_LAUNCHER_PAD_AXIS_CODE(binding);
+        const bool positive = RECOMP_LAUNCHER_PAD_AXIS_POSITIVE(binding);
         name = SDL_GetGamepadStringForAxis((LNG_GamepadAxis)code);
-        snprintf(text, sizeof text, "%s%c",
-                 (name && name[0]) ? name : "axis",
-                 RECOMP_LAUNCHER_PAD_AXIS_POSITIVE(binding) ? '+' : '-');
+        if (LNG_PAD_FAMILY_IS_PS(family) && positive && name &&
+            (!std::strcmp(name, "lefttrigger") || !std::strcmp(name, "righttrigger")))
+            snprintf(text, sizeof text, "%s", name[0] == 'l' ? "L2" : "R2");
+        else
+            snprintf(text, sizeof text, "%s%c",
+                     (name && name[0]) ? name : "axis", positive ? '+' : '-');
     } else if (RECOMP_LAUNCHER_PAD_IS_BUTTON_COMBO(binding)) {
         uint32_t mask = (uint32_t)RECOMP_LAUNCHER_PAD_BUTTON_COMBO_MASK(binding);
         for (int code = 0; code < 32; ++code) {
@@ -6565,7 +6600,7 @@ void settings_pad_label(int binding, char* out, size_t capacity) {
                 continue;
             if (text[0])
                 strncat(text, " + ", sizeof(text) - strlen(text) - 1);
-            strncat(text, settings_pad_button_label(code),
+            strncat(text, pad_button_label_for(code, family),
                     sizeof(text) - strlen(text) - 1);
         }
         if (!text[0])
@@ -6574,6 +6609,30 @@ void settings_pad_label(int binding, char* out, size_t capacity) {
         snprintf(text, sizeof text, "(unbound)");
     }
     snprintf(out, capacity, "%s", text);
+}
+
+/* The family of the controller player `p` (0-based) is on: the pad the
+ * player named, else the pad the host gives it by seat order. */
+static int player_pad_family(const LauncherModel* m, int p) {
+    /* RECOMP_UI_PAD_GLYPHS=ps3|ps4|ps5|generic overrides detection. */
+    if (const char* force = std::getenv("RECOMP_UI_PAD_GLYPHS")) {
+        if (!std::strcmp(force, "ps3")) return LNG_PAD_FAMILY_PS3;
+        if (!std::strcmp(force, "ps4")) return LNG_PAD_FAMILY_PS4;
+        if (!std::strcmp(force, "ps5") || !std::strcmp(force, "ps")) return LNG_PAD_FAMILY_PS5;
+        if (!std::strcmp(force, "generic")) return LNG_PAD_FAMILY_GENERIC;
+    }
+    if (!m || p < 0 || p >= LNG_MAX_PLAYERS || g_pad_count <= 0) return LNG_PAD_FAMILY_GENERIC;
+    const char* guid = m->s.player_gamepad_guid[p];
+    for (int j = 0; j < g_pad_count; ++j) {
+        if (m->s.player_gamepad_instance[p] && m->s.player_gamepad_instance[p] == g_pads[j].id + 1)
+            return g_pads[j].family;
+        if (m->s.player_src[p] == 2 && m->player_pad_id[p] && g_pads[j].id == m->player_pad_id[p])
+            return g_pads[j].family;
+    }
+    for (int j = 0; j < g_pad_count; ++j)
+        if (guid[0] && g_pads[j].guid[0] && std::strcmp(g_pads[j].guid, guid) == 0)
+            return g_pads[j].family;
+    return g_pads[p < g_pad_count ? p : 0].family;
 }
 
 /* PSX's runtime matches a host shortcut bound to ONE button or ONE trigger
@@ -6592,7 +6651,7 @@ static bool assist_pad_bind_implies_select(const LauncherModel* m, int binding) 
 static void assist_pad_label(const LauncherModel* m, int binding,
                              char* out, size_t capacity) {
     char text[96];
-    settings_pad_label(binding, text, sizeof text);
+    settings_pad_label(binding, text, sizeof text, player_pad_family(m, 0));
     if (assist_pad_bind_implies_select(m, binding))
         snprintf(out, capacity, "select + %s", text);
     else
@@ -6712,7 +6771,7 @@ void draw_assist_binding_editor(LauncherModel* m, const LauncherTheme& th,
                 char pad[112];
                 assist_pad_label(m, m->s.assist_pad_bind[action], pad, sizeof pad);
                 ImGui::PushID("pad");
-                if (ImGui::Button(
+                if (pad_glyph_button(
                         capture_pad ? "[ press a button... ]" : pad,
                         ImVec2(px(170), 0)))
                     launcher_model_begin_assist_capture(m, action, true);
@@ -6819,8 +6878,8 @@ void draw_controller_assist_shortcuts(LauncherModel* m,
                 char pad[112];
                 assist_pad_label(m, m->s.assist_pad_bind[action], pad, sizeof pad);
                 ImGui::PushID("pad");
-                if (ImGui::Button(capture_pad ? "[ button... ]" : pad,
-                                  ImVec2(-FLT_MIN, 0)))
+                if (pad_glyph_button(capture_pad ? "[ button... ]" : pad,
+                                    ImVec2(-FLT_MIN, 0)))
                     launcher_model_begin_assist_capture(m, action, true);
                 ImGui::PopID();
             }
@@ -8140,13 +8199,14 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                                          !m->capture_assist && m->capture_btn == b && m->capture_slot==slot;
                     char settings_pad[48];
                     settings_pad_label(m->s.player_pad_bind[p][b],
-                                       settings_pad, sizeof settings_pad);
+                                       settings_pad, sizeof settings_pad,
+                                       player_pad_family(m, p));
                     const char* pl = settings_player_binds
                         ? settings_pad
                         : (slot ? m->pad_binds_alt[p][b] : m->pad_binds[p][b]);
                     if (!pl[0]) pl="(unbound)";
                     if (cap_pad) ImGui::PushStyleColor(ImGuiCol_Button, col(th.accent));
-                    if (ImGui::Button(cap_pad ? "[ press a button... ]" : pl, ImVec2(chip_w, 0))) {
+                    if (pad_glyph_button(cap_pad ? "[ press a button... ]" : pl, ImVec2(chip_w, 0))) {
                         launcher_model_begin_pad_capture(m, b);
                         m->capture_slot=slot;
                     }

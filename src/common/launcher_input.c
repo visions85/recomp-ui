@@ -123,6 +123,21 @@ uint32_t launcher_input_gamepad_button_mask(uint32_t id) {
     return mask;
 }
 
+/* Fallback when SDL reports no type (older SDL, odd mappings): the name. */
+static int pad_family_from_name(const char* name) {
+    char low[64];
+    size_t i = 0;
+    if (!name) return LNG_PAD_FAMILY_GENERIC;
+    for (; name[i] && i + 1 < sizeof(low); ++i)
+        low[i] = (char)((name[i] >= 'A' && name[i] <= 'Z') ? name[i] + 32 : name[i]);
+    low[i] = 0;
+    if (strstr(low, "ps5") || strstr(low, "dualsense")) return LNG_PAD_FAMILY_PS5;
+    if (strstr(low, "ps4") || strstr(low, "dualshock 4")) return LNG_PAD_FAMILY_PS4;
+    if (strstr(low, "ps3") || strstr(low, "dualshock") ||
+        strstr(low, "playstation")) return LNG_PAD_FAMILY_PS3;
+    return LNG_PAD_FAMILY_GENERIC;
+}
+
 int launcher_input_poll(LauncherPad* out, int max, int enable_gyro) {
     int n = 0;
     if (!out || max <= 0) return 0;
@@ -141,6 +156,12 @@ int launcher_input_poll(LauncherPad* out, int max, int enable_gyro) {
             {
                 SDL_GUID g = SDL_GetGamepadGUIDForID(ids[i]);
                 SDL_GUIDToString(g, out[n].guid, (int)sizeof(out[n].guid));
+            }
+            switch (SDL_GetGamepadTypeForID(ids[i])) {
+            case SDL_GAMEPAD_TYPE_PS3: out[n].family = LNG_PAD_FAMILY_PS3; break;
+            case SDL_GAMEPAD_TYPE_PS4: out[n].family = LNG_PAD_FAMILY_PS4; break;
+            case SDL_GAMEPAD_TYPE_PS5: out[n].family = LNG_PAD_FAMILY_PS5; break;
+            default: out[n].family = pad_family_from_name(out[n].name); break;
             }
             OpenPad* opened = find_open(out[n].id);
             if (!opened) {
@@ -201,6 +222,17 @@ int launcher_input_poll(LauncherPad* out, int max, int enable_gyro) {
             SDL_JoystickGUID g = SDL_JoystickGetDeviceGUID(i);
             SDL_JoystickGetGUIDString(g, out[n].guid, (int)sizeof(out[n].guid));
         }
+        out[n].family = pad_family_from_name(out[n].name);
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+        switch (SDL_GameControllerTypeForIndex(i)) {
+        case SDL_CONTROLLER_TYPE_PS3: out[n].family = LNG_PAD_FAMILY_PS3; break;
+        case SDL_CONTROLLER_TYPE_PS4: out[n].family = LNG_PAD_FAMILY_PS4; break;
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+        case SDL_CONTROLLER_TYPE_PS5: out[n].family = LNG_PAD_FAMILY_PS5; break;
+#endif
+        default: break;
+        }
+#endif
         OpenPad* opened = find_open(out[n].id);
         if (!opened) {
             opened = free_open_slot();

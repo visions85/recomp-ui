@@ -6,6 +6,7 @@
 #include "launcher_theme_overrides.h"
 
 #include "imgui.h"
+#include "pad_glyphs.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -189,9 +190,9 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
         const ImVec2 next = ImGui::GetCursorScreenPos();
         const ImU32 label_color = u32(enabled ? theme.text : theme.text_muted,
                                       enabled ? 1.0f : 0.65f);
-        draw->AddText(ImVec2(start.x + theme.spacing_md,
-                            start.y + theme.spacing_sm),
-                      label_color, item->label ? item->label : "");
+        pad_glyph_add_text(draw, ImVec2(start.x + theme.spacing_md,
+                                        start.y + theme.spacing_sm),
+                           label_color, item->label ? item->label : "");
         const bool stepped_value = item->type == RECOMP_RUNTIME_UI_INT;
         const bool editing_this = item->type == RECOMP_RUNTIME_UI_TEXT &&
                                   ui->editing_text && selected;
@@ -511,7 +512,16 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         ImGui::BeginChild("##footer", ImVec2(text_w, footer_content_h), false,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("%s", hint);
+        if (pad_glyph_in(hint)) {
+            // Glyph bytes (a PlayStation pad's face buttons) are drawn as
+            // shapes; the line is short, so it is not wrapped.
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            pad_glyph_add_text(ImGui::GetWindowDrawList(), at,
+                               ImGui::GetColorU32(ImGuiCol_TextDisabled), hint);
+            ImGui::Dummy(ImVec2(pad_glyph_text_width(hint), ImGui::GetTextLineHeight()));
+        } else {
+            ImGui::TextDisabled("%s", hint);
+        }
         if (ui->status_frames) {
             ImGui::PushStyleColor(ImGuiCol_Text, col(theme.accent2));
             ImGui::TextUnformatted(ui->status);
