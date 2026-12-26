@@ -2934,7 +2934,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         }
     }
 
-    } else ImGui::TextDisabled("%s", ui_text("This disc was chosen before the game started. To change it, quit and start again."));
+    } else if (disc_verdict) ImGui::TextDisabled("%s", ui_text("This disc was chosen before the game started. To change it, quit and start again."));
 
     // Disc to boot: which image of a multi-disc set PLAY boots, in an inset of
     // its own under the Browse button (the tabbed dashboard). It is the Disc
