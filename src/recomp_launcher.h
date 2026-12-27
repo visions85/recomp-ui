@@ -1801,6 +1801,44 @@ typedef struct RecompLauncherCCardPaths {
                    RecompLauncherCCardInfo* info);
 } RecompLauncherCCardPaths;
 
+/* Game files (GameInfo.game_files): the files a title needs when one ROM is
+ * not enough, such as several cartridges, or a folder with another game's
+ * files. The dashboard lists them in a GAME FILES card, one row each with its
+ * state, its file and a Browse button; the card stands in for the single
+ * "Browse For ROM" button. PLAY and NETPLAY wait until every row is ok.
+ * The console's SystemProfile lists the "files" panel (NES does). */
+#define RECOMP_LAUNCHER_MAX_GAME_FILES 16
+typedef struct RecompLauncherCGameFile {
+    char label[64];      /* what the row is, e.g. "Mega Man 3" */
+    char path[1024];     /* UTF-8; the file or folder in use, "" = none */
+    char status[512];    /* why the row is not ok; when it is, a short note
+                            beside its path ("+ DLC"). May be empty */
+    int  ok;             /* 1: the host has this file and can use it */
+    int  folder;         /* 1: Browse picks a folder */
+    int  boot;           /* 1: this file is the image PLAY starts (one row) */
+} RecompLauncherCGameFile;
+typedef struct RecompLauncherCGameFiles {
+    void* ctx;
+    const char* heading;               /* the card's title; NULL = "GAME FILES" */
+    int count;                         /* 1..RECOMP_LAUNCHER_MAX_GAME_FILES */
+    const char* const* patterns;       /* file picker filters for the file rows */
+    int pattern_count;
+    const char* filter_description;
+    /* Required. Fills the row; 0 = filled. Called at launcher start and after
+     * each accepted pick, for every row: one pick may complete others. */
+    int (*get)(void* ctx, int index, RecompLauncherCGameFile* out);
+    /* Required. The player picked PATH for a row. 0 accepts it: the host has
+     * checked it, uses it from now on and remembers it. Nonzero refuses it,
+     * with a UTF-8 error; the row then keeps what it had. No dialogs here. */
+    int (*choose)(void* ctx, int index, const char* path,
+                  char* error, size_t error_size);
+    /* Optional: a UTF-8 reason why the files cannot be changed now (they are
+     * in use), or NULL while they can. */
+    const char* (*locked)(void* ctx);
+    const char* hint;                  /* a line under the rows while one is missing; may be NULL */
+} RecompLauncherCGameFiles;
+#define RECOMP_LAUNCHER_HAS_GAME_FILES 1
+
 // One Transfer Pak slot's inspection result (filled by the tpak_inspect
 // callback below). The HOST owns all cartridge knowledge — header sniffing,
 // which Gen-1 charmap decodes the trainer name (ASCII for Stadium US, kana
@@ -2721,6 +2759,11 @@ typedef struct RecompLauncherCGameInfo {
      * console/host composes the ordinary save panel and opts into card tabs
      * through ControllerSpec.player_tabs. No PS1 inspector/formatter is used. */
     const RecompLauncherCCardPaths* card_paths;
+    /* Optional list of files the title needs (RecompLauncherCGameFiles). The
+     * host then owns the choice of image too: rom_path is its boot row, and
+     * the launcher's own remembered path (rom_cache_path) is not read.
+     * Borrowed for the launcher's lifetime. */
+    const RecompLauncherCGameFiles* game_files;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_BYTES 1

@@ -76,6 +76,11 @@ labels. That file also tracks, per console, the rows still waiting to move.
   - `SAVE_NONE`   → panel not composed.
   One base widget, two subtypes — not two copy-pasted panels.
 
+### Game files  (`GameInfo.game_files`; optional)
+- One row per file or folder a title needs, each checked by the host. Replaces the
+  single "Browse For ROM" button; PLAY waits for all rows. See
+  [Game files](GAME_FILES.md).
+
 ### Video / Display  (always present)
 - **Base (universal):** Display + **Window scale** (+ Fullscreen-on-launch).
 - **Spec (per system):** SNES adds linear-filter + widescreen toggle; Genesis

@@ -566,11 +566,13 @@ static void linux_append_patterns(char* dst, size_t dst_cap,
     if (!dst[0]) snprintf(dst, dst_cap, "*");
 }
 
-static int linux_pick_open_zenity(const char* title, const char* const* patterns,
+static int linux_pick_open_zenity(const char* title, const char* start_path,
+                                  const char* const* patterns,
                                   int num_patterns, const char* desc,
                                   char* out, size_t out_cap) {
     char title_arg[640];
     char filter_arg[768];
+    char start_arg[4200];
     char pats[256];
     linux_append_patterns(pats, sizeof(pats), patterns, num_patterns);
     snprintf(title_arg, sizeof(title_arg), "--title=%s",
@@ -580,6 +582,12 @@ static int linux_pick_open_zenity(const char* title, const char* const* patterns
     else
         snprintf(filter_arg, sizeof(filter_arg), "--file-filter=%s", pats);
 
+    /* The last arguments are optional: a NULL ends the list early. */
+    char* start = NULL;
+    if (start_path && start_path[0]) {
+        snprintf(start_arg, sizeof(start_arg), "--filename=%s", start_path);
+        start = start_arg;
+    }
     /* When the caller supplies patterns (e.g. PSX *.cue only), do not offer
      * "All files" — that undoes the filter in the native dialog. */
     if (patterns && num_patterns > 0) {
@@ -588,6 +596,7 @@ static int linux_pick_open_zenity(const char* title, const char* const* patterns
             "--file-selection",
             title_arg,
             filter_arg,
+            start,
             NULL
         };
         return linux_spawn_capture(argv, out, out_cap);
@@ -598,17 +607,22 @@ static int linux_pick_open_zenity(const char* title, const char* const* patterns
         title_arg,
         filter_arg,
         "--file-filter=All files | *",
+        start,
         NULL
     };
     return linux_spawn_capture(argv, out, out_cap);
 }
 
-static int linux_pick_open_kdialog(const char* title, const char* const* patterns,
+static int linux_pick_open_kdialog(const char* title, const char* start_path,
+                                   const char* const* patterns,
                                    int num_patterns, const char* desc,
                                    char* out, size_t out_cap) {
     char filter[768];
     char pats[256];
     char title_buf[512];
+    char start_buf[4096];
+    snprintf(start_buf, sizeof(start_buf), "%s",
+             start_path && start_path[0] ? start_path : ".");
     linux_append_patterns(pats, sizeof(pats), patterns, num_patterns);
     if (desc && desc[0])
         snprintf(filter, sizeof(filter), "%s | %s", pats, desc);
@@ -620,7 +634,7 @@ static int linux_pick_open_kdialog(const char* title, const char* const* pattern
     char* argv[] = {
         "kdialog",
         "--getopenfilename",
-        ".",
+        start_buf,
         filter,
         "--title",
         title_buf,
@@ -734,7 +748,8 @@ static int linux_pick_folder_kdialog(const char* title, const char* start_dir,
 }
 
 /* Returns 1=ok, 0=cancel (dialog ran), -1=no usable backend (try tinyfd). */
-static int linux_pick_open(const char* title, const char* const* patterns,
+static int linux_pick_open(const char* title, const char* start_path,
+                           const char* const* patterns,
                            int num_patterns, const char* desc,
                            char* out, size_t out_cap) {
     const int want_kd = linux_desktop_prefers_kdialog();
@@ -742,15 +757,15 @@ static int linux_pick_open(const char* title, const char* const* patterns,
     const int have_zn = linux_have_cmd("zenity");
     int r;
     if (want_kd && have_kd) {
-        r = linux_pick_open_kdialog(title, patterns, num_patterns, desc, out, out_cap);
+        r = linux_pick_open_kdialog(title, start_path, patterns, num_patterns, desc, out, out_cap);
         if (r >= 0) return r;
     }
     if (have_zn) {
-        r = linux_pick_open_zenity(title, patterns, num_patterns, desc, out, out_cap);
+        r = linux_pick_open_zenity(title, start_path, patterns, num_patterns, desc, out, out_cap);
         if (r >= 0) return r;
     }
     if (!want_kd && have_kd) {
-        r = linux_pick_open_kdialog(title, patterns, num_patterns, desc, out, out_cap);
+        r = linux_pick_open_kdialog(title, start_path, patterns, num_patterns, desc, out, out_cap);
         if (r >= 0) return r;
     }
     return -1;
@@ -826,7 +841,7 @@ bool launcher_pick_rom(char* out_path, size_t out_cap) {
     return launcher_try_pick_file("Select game file", NULL, 0, NULL, out_path, out_cap) == 1;
 #elif defined(__linux__)
     {
-        const int r = linux_pick_open("Select game file", NULL, 0, NULL,
+        const int r = linux_pick_open("Select game file", NULL, NULL, 0, NULL,
                                       out_path, out_cap);
         return r == 1;
     }
@@ -887,6 +902,13 @@ bool launcher_pick_folder(const char* title, char* out_path, size_t out_cap) {
 int launcher_try_pick_file(const char* title, const char* const* patterns,
                            int num_patterns, const char* desc,
                            char* out_path, size_t out_cap) {
+    return launcher_try_pick_file_in(title, NULL, patterns, num_patterns, desc,
+                                     out_path, out_cap);
+}
+
+int launcher_try_pick_file_in(const char* title, const char* start_path,
+                              const char* const* patterns, int num_patterns,
+                              const char* desc, char* out_path, size_t out_cap) {
     if (!out_path || out_cap == 0) return -1;
     out_path[0] = '\0';
 
@@ -897,6 +919,7 @@ int launcher_try_pick_file(const char* title, const char* const* patterns,
 
 #if defined(__ANDROID__)
     (void)desc;
+    (void)start_path;
     if (!android_open_file) return -1;
     const int result = android_open_file(title, patterns, num_patterns, out_path, out_cap);
     if (result == 1 && launcher_path_matches_patterns(out_path, patterns, num_patterns)) return 1;
@@ -904,8 +927,8 @@ int launcher_try_pick_file(const char* title, const char* const* patterns,
     return result == 1 ? 0 : result;
 #elif defined(__linux__)
     {
-        const int r = linux_pick_open(title, patterns, num_patterns, desc,
-                                      out_path, out_cap);
+        const int r = linux_pick_open(title, start_path, patterns, num_patterns,
+                                      desc, out_path, out_cap);
         if (r != 1) return r;
         if (launcher_reject_if_pattern_mismatch(title, patterns, num_patterns,
                                                 out_path))
@@ -915,8 +938,14 @@ int launcher_try_pick_file(const char* title, const char* const* patterns,
 #elif defined(__APPLE__)
     {
         (void)desc;
+        /* The panel opens a folder: that of start_path, up to its separator. */
+        char start_dir[4096];
+        snprintf(start_dir, sizeof(start_dir), "%s", start_path ? start_path : "");
+        char* cut = strrchr(start_dir, '/');
+        if (cut) cut[1] = '\0';
+        else start_dir[0] = '\0';
         const int r = mac_panel(0, title ? title : "Select file", patterns,
-                                num_patterns, NULL, out_path, out_cap);
+                                num_patterns, start_dir, out_path, out_cap);
         if (r != 1) return r;
         if (launcher_reject_if_pattern_mismatch(title, patterns, num_patterns,
                                                 out_path))
@@ -926,7 +955,7 @@ int launcher_try_pick_file(const char* title, const char* const* patterns,
 #else
     const char* sel = tinyfd_openFileDialog(
         title ? title : "Select file",
-        "",
+        start_path ? start_path : "",
         num_patterns > 0 ? num_patterns : 0,
         num_patterns > 0 ? patterns : NULL,
         desc,

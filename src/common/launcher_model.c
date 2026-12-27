@@ -591,6 +591,7 @@ void launcher_model_init(LauncherModel* m,
         m->import_sbi_cb        = game->import_sbi;
         m->card_manager = game->card_manager;
         m->card_paths = game->card_paths;
+        m->game_files = game->game_files;
         m->memcard_inspect_cb   = game->memcard_inspect;  // real memcard summary (PSX), or NULL
         m->bios_verify_cb       = game->bios_verify;
         m->persist_setup_cb     = game->persist_setup;
@@ -1089,7 +1090,7 @@ void launcher_model_init(LauncherModel* m,
     {
         char cached_rom[1024];
         const char* seeded_rom = initial_rom;
-        if ((!game || !game->disc_selection_locked) && lm_load_cached_rom_path(game, initial_rom, cached_rom,
+        if ((!game || (!game->disc_selection_locked && !game->game_files)) && lm_load_cached_rom_path(game, initial_rom, cached_rom,
                                     sizeof(cached_rom)))
             seeded_rom = cached_rom;
         launcher_model_set_rom(m, seeded_rom);
@@ -1107,6 +1108,7 @@ void launcher_model_init(LauncherModel* m,
     // host memcard_inspect callback is wired; no-op otherwise).
     lm_inspect_memcard(m, 0);
     lm_inspect_memcard(m, 1);
+    launcher_model_refresh_game_files(m);
     /* And the host-managed card slots, when the host supplies an inspector. */
     lm_inspect_host_card(m, 0);
     lm_inspect_host_card(m, 1);
@@ -3678,6 +3680,7 @@ bool launcher_model_can_launch(const LauncherModel* m) {
         if (m->cartridge_library->ready && !m->cartridge_library->ready(m->cartridge_library->ctx)) return false;
     } else if (launcher_model_tpak_blocking_port(m) >= 0) return false;
     if (launcher_model_host_card_blocking_slot(m) >= 0) return false;
+    if (launcher_model_game_files_missing(m) > 0) return false;
     return true;
 }
 
@@ -4450,6 +4453,57 @@ uint16_t launcher_model_memcard_blocks_used(const LauncherModel* m, int slot) {
     if (prof && prof->save.probe && prof->save.probe(m, slot))
         return m->memcard_blocks_used[slot];
     return (uint16_t)(slot == 0 ? 0x0025u : 0x0009u);
+}
+
+int launcher_model_game_file_count(const LauncherModel* m) {
+    const RecompLauncherCGameFiles* f = m ? m->game_files : NULL;
+    if (!f || !f->get || !f->choose || f->count < 1) return 0;
+    return clampi(f->count, 1, RECOMP_LAUNCHER_MAX_GAME_FILES);
+}
+
+int launcher_model_game_files_missing(const LauncherModel* m) {
+    int missing = 0;
+    for (int i = launcher_model_game_file_count(m); i-- > 0;)
+        missing += !m->game_file[i].ok;
+    return missing;
+}
+
+void launcher_model_refresh_game_files(LauncherModel* m) {
+    const int count = launcher_model_game_file_count(m);
+    for (int i = 0; i < count; ++i) {
+        RecompLauncherCGameFile* row = &m->game_file[i];
+        memset(row, 0, sizeof(*row));
+        if (m->game_files->get(m->game_files->ctx, i, row) != 0) row->ok = 0;
+        row->label[sizeof(row->label) - 1] = 0;
+        row->path[sizeof(row->path) - 1] = 0;
+        row->status[sizeof(row->status) - 1] = 0;
+    }
+}
+
+bool launcher_model_choose_game_file(LauncherModel* m, int index, const char* path) {
+    if (!m || index < 0 || index >= launcher_model_game_file_count(m) || !path || !path[0]) return false;
+    char* error = m->game_file_error;
+    const size_t cap = sizeof(m->game_file_error);
+    const RecompLauncherCGameFiles* f = m->game_files;
+    const char* locked = f->locked ? f->locked(f->ctx) : NULL;
+    error[0] = 0;
+    if (locked || m->in_session) {
+        safe_copy(error, cap, locked ? locked : "Close the game before changing its files.");
+        return false;
+    }
+    if (strlen(path) >= (m->game_file[index].boot ? sizeof(m->rom_full) : sizeof(m->game_file[index].path))) {
+        safe_copy(error, cap, "The path of this file is too long.");
+        return false;
+    }
+    if (f->choose(f->ctx, index, path, error, cap) != 0) {
+        error[cap - 1] = 0;
+        if (!error[0]) safe_copy(error, cap, "This file cannot be used here.");
+        return false;
+    }
+    error[0] = 0;
+    launcher_model_refresh_game_files(m);
+    if (m->game_file[index].boot) launcher_model_set_rom(m, m->game_file[index].path);
+    return true;
 }
 
 int launcher_model_host_card_slot_count(const LauncherModel* m) {

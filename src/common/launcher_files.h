@@ -92,6 +92,11 @@ bool launcher_pick_file(const char* title, const char* const* patterns, int num_
 int launcher_try_pick_file(const char* title, const char* const* patterns,
                            int num_patterns, const char* desc,
                            char* out_path, size_t out_cap);
+/* Same, opening at start_path (UTF-8): a file, or a folder ending in a
+ * separator. NULL or "" = the picker default. */
+int launcher_try_pick_file_in(const char* title, const char* start_path,
+                              const char* const* patterns, int num_patterns,
+                              const char* desc, char* out_path, size_t out_cap);
 
 // Tri-state folder pick. Same contract as launcher_try_pick_file.
 int launcher_try_pick_folder(const char* title, char* out_path, size_t out_cap);

@@ -1,0 +1,98 @@
+/* Game files (GameInfo.game_files): the rows a title lists, PLAY waiting for all
+ * of them, a pick accepted or refused by the host, the boot row becoming the ROM,
+ * and the remembered rom.cfg path left alone.
+ *
+ * Includes the model translation unit (like launcher_host_card_test.c) to run
+ * the production model. */
+#include "launcher_model.c"
+#include "launcher_profile.h"
+
+#include <stdio.h>
+#include <string.h>
+
+void launcher_binds_set_zapper(int a, int b) { (void)a; (void)b; }
+
+static int fails;
+static void expect(int cond, const char* what) {
+    if (cond) { printf("ok: %s\n", what); return; }
+    fprintf(stderr, "FAIL: %s\n", what);
+    ++fails;
+}
+
+/* Row 0 a file, row 1 the image PLAY starts, row 2 a folder. Picking "both" for
+ * row 0 completes row 2 as well. */
+static char paths[3][1024];
+static const char* lock_reason;
+static int choose_calls;
+static int get(void* ctx, int i, RecompLauncherCGameFile* out) {
+    (void)ctx;
+    snprintf(out->label, sizeof(out->label), "Game %d", i + 1);
+    snprintf(out->path, sizeof(out->path), "%s", paths[i]);
+    out->ok = paths[i][0] != 0;
+    out->boot = i == 1;
+    out->folder = i == 2;
+    if (!out->ok) memset(out->status, 'x', sizeof(out->status));   /* unterminated on purpose */
+    return 0;
+}
+static int choose(void* ctx, int i, const char* path, char* error, size_t cap) {
+    (void)ctx;
+    ++choose_calls;
+    if (strstr(path, "silent")) return 1;
+    if (strstr(path, "wrong")) { snprintf(error, cap, "Another game."); return 1; }
+    snprintf(paths[i], sizeof(paths[i]), "%s", path);
+    if (strstr(path, "both")) snprintf(paths[2], sizeof(paths[2]), "/both");
+    return 0;
+}
+static const char* locked(void* ctx) { (void)ctx; return lock_reason; }
+
+static LauncherModel m;
+int main(void) {
+    static const char* const patterns[] = { "*.nes" };
+    RecompLauncherCGameFiles files = { .count = 3, .patterns = patterns, .pattern_count = 1, .get = get, .choose = choose, .locked = locked };
+    RecompLauncherCGameInfo game;
+    RecompLauncherCSettings settings;
+    memset(&game, 0, sizeof(game));
+    memset(&settings, 0, sizeof(settings));
+    game.name = "Game files test";
+
+    launcher_model_init(&m, &settings, &game, NULL);
+    expect(launcher_model_game_file_count(&m) == 0 && launcher_model_game_files_missing(&m) == 0, "no list: no rows, nothing missing");
+    expect(!launcher_model_choose_game_file(&m, 0, "/a"), "no list: no pick");
+
+    FILE* f = fopen("rom.cfg", "w");                 /* an earlier version of the title remembered a ROM here */
+    if (f) { fputs("old-rom.nes\n", f); fclose(f); }
+    f = fopen("old-rom.nes", "w");
+    if (f) { fputs("x", f); fclose(f); }
+    launcher_model_init(&m, &settings, &game, NULL);
+    expect(strstr(m.rom_full, "old-rom") != NULL, "no list: the remembered ROM is used");
+    game.game_files = &files;
+    launcher_model_init(&m, &settings, &game, NULL);
+    remove("rom.cfg"); remove("old-rom.nes");
+    expect(launcher_model_game_file_count(&m) == 3, "three rows");
+    expect(launcher_model_game_files_missing(&m) == 3 && !launcher_model_can_launch(&m), "all missing: PLAY waits");
+    expect(!strstr(m.rom_full, "old"), "the remembered ROM is not used");
+    expect(strlen(m.game_file[0].status) == sizeof(m.game_file[0].status) - 1, "a long status is cut");
+    expect(!strcmp(m.game_file[2].label, "Game 3") && m.game_file[2].folder && m.game_file[1].boot, "row facts");
+
+    expect(!launcher_model_choose_game_file(&m, 0, "/wrong") && !strcmp(m.game_file_error, "Another game."), "a refusal says why");
+    expect(!m.game_file[0].ok && !m.game_file[0].path[0], "a refusal changes no row");
+    expect(!launcher_model_choose_game_file(&m, 0, "/silent") && m.game_file_error[0], "a refusal without words has some");
+    expect(!launcher_model_choose_game_file(&m, 3, "/a") && !launcher_model_choose_game_file(&m, -1, "/a") && !launcher_model_choose_game_file(&m, 0, ""), "no such row, no path");
+
+    expect(launcher_model_choose_game_file(&m, 0, "/both.nes") && !m.game_file_error[0], "an accepted pick clears the error");
+    expect(launcher_model_game_files_missing(&m) == 1 && m.game_file[0].ok && m.game_file[2].ok, "one pick can complete another row");
+    expect(!strstr(m.rom_full, "both"), "only the boot row is the ROM");
+    expect(launcher_model_choose_game_file(&m, 1, "/boot.nes") && !strcmp(m.rom_full, "/boot.nes"), "the boot row's file is the ROM");
+    expect(launcher_model_game_files_missing(&m) == 0, "nothing missing");
+
+    static char longest[1100];
+    memset(longest, 'a', sizeof(longest) - 1);
+    int before = choose_calls;
+    expect(!launcher_model_choose_game_file(&m, 0, longest) && choose_calls == before && m.game_file_error[0], "a path too long never reaches the host");
+    longest[600] = 0;
+    expect(!launcher_model_choose_game_file(&m, 1, longest) && choose_calls == before, "nor does one the ROM's own field cannot hold");
+    lock_reason = "In use.";
+    expect(!launcher_model_choose_game_file(&m, 0, "/a") && choose_calls == before && !strcmp(m.game_file_error, "In use."), "locked: the reason, no pick");
+    printf(fails ? "%d failed\n" : "all passed\n", fails);
+    return fails != 0;
+}

@@ -623,8 +623,9 @@ static void ui_pick(LauncherModel* m, PickRequest req) {
         int r = -1;
         switch (req.mode) {
         case PickMode::OpenFile:
-            r = launcher_try_pick_file(title, pp, npat, desc, g_pick_buf,
-                                       sizeof(g_pick_buf));
+            r = launcher_try_pick_file_in(
+                title, req.start_path.empty() ? nullptr : req.start_path.c_str(),
+                pp, npat, desc, g_pick_buf, sizeof(g_pick_buf));
             break;
         case PickMode::SaveFile:
             r = launcher_try_pick_save_file(title, pp, npat, desc, g_pick_buf,
@@ -2821,9 +2822,16 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         draw_verdict_block(m, th, availw, !launcher_model_dashboard_tabbed(m),
                            /*reveal_note=*/true);
     } else {
-        const bool verified = launcher_model_rom_verified(m);
+        // A title with a GAME FILES card: how many of its files are there. The
+        // image itself speaks up only when it is a file and is not right.
+        const int files = launcher_model_game_file_count(m);
+        const int missing = launcher_model_game_files_missing(m);
+        const bool own_word = !files || (!missing && !launcher_model_rom_verified(m));
+        const bool verified = own_word ? launcher_model_rom_verified(m) : !missing;
         char line[64];
-        launcher_model_rom_headline(m, line, sizeof(line));
+        if (own_word) launcher_model_rom_headline(m, line, sizeof(line));
+        else if (missing) snprintf(line, sizeof(line), ui_text("%d of %d games missing"), missing, files);
+        else snprintf(line, sizeof(line), ui_text("All %d games found"), files);
         float w = ImGui::GetTextLineHeight() + px(6) + ImGui::CalcTextSize(line).x;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availw - w) * 0.5f);
         state_mark(verified, th);
@@ -2831,7 +2839,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         ImGui::TextColored(verified ? col(th.good) : col(th.warn), "%s", line);
         // Say WHICH ROM this is and which one the build needs (with its
         // SHA-256), instead of leaving the player at "not recognized".
-        if (m->rom_detail[0]) {
+        if (own_word && m->rom_detail[0]) {
             ImGui::Dummy(ImVec2(0, px(4)));
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + availw);
             ImGui::TextColored(col(th.text_muted), "%s", m->rom_detail);
@@ -2850,7 +2858,8 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // Metadata a PLAYER cares about — just Region + File. The "is my ROM good?"
     // question is answered by the ROM-verified line above; raw size and CRC/SHA
     // digests are developer noise, so they're not shown.
-    if (ImGui::BeginTable("meta", 2, ImGuiTableFlags_SizingStretchProp)) {
+    if (!launcher_model_game_file_count(m) &&
+        ImGui::BeginTable("meta", 2, ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, px(76));
         ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
         // The disc-verdict block already reports Region in its checklist, so
@@ -2869,7 +2878,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
     // machine. Naming the disc number is what keeps those two apart. A
     // single-image title has nothing to number, so it reads "Browse For Disc"
     // ("Browse For ROM" on cartridge consoles, from the profile's rom_noun).
-    if(!m->disc_selection_locked) {
+    if(!m->disc_selection_locked && !launcher_model_game_file_count(m)) {
     const int disc_no = launcher_model_disc_count(m) > 1
                             ? launcher_model_disc_number(
                                   m, launcher_model_disc_selected(m))
@@ -4820,7 +4829,7 @@ static const float kDashBlockW = 608.0f;
 // of tabs over one card. The column is narrower only when the window is.
 static void draw_dashboard_tabbed(LauncherModel* m, const LauncherTheme& th,
                                   const LauncherPanel* game_p, const LauncherPanel* ctrl_p,
-                                  const LauncherPanel* tpak_p, const LauncherPanel* ident_p,
+                                  const LauncherPanel* files_p, const LauncherPanel* tpak_p, const LauncherPanel* ident_p,
                                   const LauncherPanel* save_p) {
     const float gap = px(th.spacing_md);
     if (game_p) {
@@ -4834,7 +4843,7 @@ static void draw_dashboard_tabbed(LauncherModel* m, const LauncherTheme& th,
     const float block_w = px(kDashBlockW) < availw ? px(kDashBlockW) : availw;
     begin_container("dash_r", ImVec2(block_w, 0), ImGuiChildFlags_AutoResizeY);
     bool first = true;
-    const LauncherPanel* const stack[] = { ctrl_p, tpak_p, ident_p, save_p };
+    const LauncherPanel* const stack[] = { ctrl_p, files_p, tpak_p, ident_p, save_p };
     for (const LauncherPanel* panel : stack) {
         if (!panel || (panel == ctrl_p && m->lock_device)) continue;
         if (!first) ImGui::Dummy(ImVec2(0, gap));
@@ -4850,6 +4859,13 @@ static void draw_dashboard_tabbed(LauncherModel* m, const LauncherTheme& th,
 // (SAVES only when the game has SRAM, folded into the GAME card — see
 // draw_save_row). A different system's profile simply contributes a
 // different panel list.
+// The GAME FILES card under the controller: only the item spacing between them,
+// so that eight rows are in view in the default window.
+static void draw_files_card(const LauncherPanel* files_p, LauncherModel* m, const LauncherTheme& th) {
+    ImGui::Dummy(ImVec2(0, 0));
+    files_p->draw(m, &th);
+}
+
 void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
     g_game_visible_h = ImGui::GetWindowHeight();
     const SystemProfile* prof = (const SystemProfile*)m->profile;
@@ -4857,6 +4873,7 @@ void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
     const LauncherPanel* ctrl_p = find_composed(prof->panels_dashboard, "controller", m);
     const LauncherPanel* save_p = find_composed(prof->panels_dashboard, "save", m);
     const LauncherPanel* tpak_p = find_composed(prof->panels_dashboard, "tpak", m);
+    const LauncherPanel* files_p = find_composed(prof->panels_dashboard, "files", m);
     // Online identity: stacks directly under the controller card in the
     // right column (double opt-in — see avail_identity).
     const LauncherPanel* ident_p =
@@ -4878,7 +4895,7 @@ void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
         // the fill-to-height columns are back for it too.
         const bool has_save = (save_p != nullptr);
         if (has_save && launcher_model_dashboard_tabbed(m)) {
-            draw_dashboard_tabbed(m, th, game_p, ctrl_p, tpak_p, ident_p, save_p);
+            draw_dashboard_tabbed(m, th, game_p, ctrl_p, files_p, tpak_p, ident_p, save_p);
         } else if (has_save) {
             // Capture body height before the row so multitap can grow the right
             // column to the footer.
@@ -4910,6 +4927,7 @@ void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
                     begin_container("dash_ctrl", ImVec2(0, ctrl_h));
                         ctrl_p->draw(m, &th);
                     end_container();
+                    if (files_p) draw_files_card(files_p, m, th);
                     if (tpak_p) {
                         ImGui::Dummy(ImVec2(0, gap));
                         tpak_p->draw(m, &th);
@@ -4928,6 +4946,7 @@ void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
                 } else {
                     begin_container("dash_r", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
                     ctrl_p->draw(m, &th);
+                    if (files_p) draw_files_card(files_p, m, th);
                     if (tpak_p) {
                         ImGui::Dummy(ImVec2(0, gap));
                         tpak_p->draw(m, &th);
@@ -4957,6 +4976,7 @@ void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
             if (ctrl_p) {
                 begin_container("dash_r", ImVec2(0, 0), ImGuiChildFlags_None);
                     ctrl_p->draw(m, &th);
+                    if (files_p) draw_files_card(files_p, m, th);
                     // Paks stack directly under the controller cards they
                     // belong to (owner's ask). The column fills the body
                     // height and scrolls, the same way a multitap controller
@@ -4978,6 +4998,7 @@ void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
         if (ctrl_p) ctrl_p->draw(m, &th);
         // Narrow single-column layout: paks, identity and memcards stack under
         // the controller, in the same order as the wide side column.
+        if (files_p) { ImGui::Spacing(); files_p->draw(m, &th); }
         if (tpak_p) { ImGui::Spacing(); tpak_p->draw(m, &th); }
         if (ident_p) { ImGui::Spacing(); ident_p->draw(m, &th); }
         if (save_p) { ImGui::Spacing(); save_p->draw(m, &th); }
@@ -4996,6 +5017,16 @@ static const char* elide_left(const char* s, float max_w, char* out, size_t cap)
         if (ImGui::CalcTextSize(tmp).x <= max_w) { snprintf(out, cap, "%s", tmp); return out; }
     }
     snprintf(out, cap, "\xE2\x80\xA6");
+    return out;
+}
+
+// Trim a text from the right to fit max_w, ending in "…".
+static const char* elide_right(const char* s, float max_w, char* out, size_t cap) {
+    snprintf(out, cap, "%s", s);
+    for (size_t n = strlen(out); n > 0 && ImGui::CalcTextSize(out).x > max_w;) {
+        do --n; while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80);   // whole UTF-8 characters
+        snprintf(out, cap, "%.*s\xE2\x80\xA6", (int)n, s);
+    }
     return out;
 }
 
@@ -14780,7 +14811,136 @@ void panel_identity_draw(LauncherModel* m, const LauncherTheme* th) {
     end_panel();
 }
 
+// GAME FILES (GameInfo.game_files): one row for each file the title needs, with
+// a mark, its name, the file in use and Browse. Rows are close together: a
+// title with eight games shows them all beside the controller card.
+int avail_files(const LauncherModel* m) { return launcher_model_game_file_count(m) > 0; }
+
+static const char* path_basename(const char* path) {
+    const char* base = path;
+    for (const char* p = path; *p; ++p)
+        if ((*p == '/' || *p == '\\') && p[1]) base = p + 1;
+    return base;
+}
+
+// Where Browse opens: at the row's own file, else beside another row's.
+static std::string game_file_start(const LauncherModel* m, int index) {
+    const RecompLauncherCGameFile& row = m->game_file[index];
+    if (row.path[0]) return row.path;
+    for (int i = 0; i < launcher_model_game_file_count(m); ++i) {
+        const RecompLauncherCGameFile& other = m->game_file[i];
+        if (!other.path[0] || !other.ok || other.folder != row.folder) continue;
+        std::string near_by(other.path, (size_t)(path_basename(other.path) - other.path));
+        if (!near_by.empty()) return near_by;
+    }
+    return std::string();
+}
+
+static void browse_game_file(LauncherModel* m, int index) {
+    const RecompLauncherCGameFiles& files = *m->game_files;
+    const RecompLauncherCGameFile& row = m->game_file[index];
+    m->game_file_error[0] = '\0';   // the last refusal: this is another try, or a cancel
+    PickRequest req;
+    req.mode = row.folder ? PickMode::Folder : PickMode::OpenFile;
+    req.title = std::string(ui_text("Select")) + " " + row.label;
+    req.start_path = game_file_start(m, index);
+    if (!row.folder) {
+        for (int i = 0; files.patterns && i < files.pattern_count; ++i)
+            if (files.patterns[i]) req.patterns.emplace_back(files.patterns[i]);
+        if (files.filter_description) req.description = files.filter_description;
+    }
+    req.on_pick = [m, index](const char* path) {
+        if (path) (void)launcher_model_choose_game_file(m, index, path);
+    };
+    ui_pick(m, std::move(req));
+}
+
+void panel_files_draw(LauncherModel* m, const LauncherTheme* th) {
+    const int count = launcher_model_game_file_count(m);
+    if (!count) return;
+    if (!begin_panel("files")) { end_panel(); return; }
+    const RecompLauncherCGameFiles& files = *m->game_files;
+    eyebrow(files.heading ? files.heading : "GAME FILES");
+    // Above the rows: a refusal has to be in view, however low the window is.
+    if (m->game_file_error[0]) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th->warn));
+        ImGui::TextWrapped("%s", m->game_file_error);
+        ImGui::PopStyleColor();
+    } else if (files.hint && launcher_model_game_files_missing(m) > 0) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col(th->text_muted));
+        ImGui::TextWrapped("%s", files.hint);
+        ImGui::PopStyleColor();
+    }
+    const char* locked = files.locked ? files.locked(files.ctx) : nullptr;
+    const float btn_w = px(84), btn_h = px(24);
+    float label_w = 0.0f;
+    for (int i = 0; i < count; ++i) {
+        const float w = ImGui::CalcTextSize(m->game_file[i].label).x;
+        if (w > label_w) label_w = w;
+    }
+    int pick = -1;
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(px(4), px(1)));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(px(8), (btn_h - ImGui::GetTextLineHeight()) * 0.5f));
+    if (ImGui::BeginTable("files_rows", 4, ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("mark", ImGuiTableColumnFlags_WidthFixed, ImGui::GetTextLineHeight());
+        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, label_w + px(10));
+        ImGui::TableSetupColumn("file", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("pick", ImGuiTableColumnFlags_WidthFixed, btn_w);
+        for (int i = 0; i < count; ++i) {
+            const RecompLauncherCGameFile& row = m->game_file[i];
+            ImGui::PushID(i);
+            ImGui::TableNextRow(ImGuiTableRowFlags_None, btn_h);
+            ImGui::TableNextColumn();
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (btn_h - ImGui::GetTextLineHeight()) * 0.5f);
+            state_mark(row.ok != 0, *th);
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(row.label);
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            const bool note = row.ok && row.status[0];
+            const float room = ImGui::GetContentRegionAvail().x - px(6) -
+                               (note ? ImGui::CalcTextSize(row.status).x + px(8) : 0.0f);
+            char shown[1100];
+            if (!row.ok)
+                elide_right(row.status[0] ? row.status : ui_text("Not found"), room, shown, sizeof(shown));
+            else if (row.folder)
+                elide_left(row.path, room, shown, sizeof(shown));
+            else
+                elide_right(path_basename(row.path), room, shown, sizeof(shown));
+            ImGui::TextColored(col(row.ok ? th->text_muted : th->warn), "%s", shown);
+            const bool hovered = ImGui::IsItemHovered();
+            if (note) {
+                ImGui::SameLine(0.0f, px(8));
+                ImGui::TextColored(col(th->good), "%s", row.status);
+            }
+            if (hovered) {
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(px(520));
+                if (!row.ok && row.status[0]) ImGui::TextUnformatted(row.status);
+                if (row.path[0]) ImGui::TextUnformatted(row.path);
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
+            ImGui::TableNextColumn();
+            ImGui::BeginDisabled(locked != nullptr || m->in_session);
+            if (ImGui::Button(ui_text("Browse"), ImVec2(btn_w, btn_h))) pick = i;
+            ImGui::EndDisabled();
+            if (locked && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", locked);
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar(2);
+    end_panel();
+    // Outside the table: a native dialog returns here with the rows changed.
+    if (pick >= 0) browse_game_file(m, pick);
+}
+
 const LauncherPanel kPanelRegistry[] = {
+    { "files",             LNG_VIEW_DASHBOARD,  LNG_SLOT_SIDE, avail_files,  panel_files_draw },
     { "game",              LNG_VIEW_DASHBOARD,  LNG_SLOT_MAIN, nullptr,      panel_game_draw },
     { "controller",        LNG_VIEW_DASHBOARD,  LNG_SLOT_SIDE, nullptr,      panel_controller_draw },
     { "identity",          LNG_VIEW_DASHBOARD,  LNG_SLOT_SIDE, avail_identity, panel_identity_draw },
@@ -15085,7 +15245,13 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
          m->view == LNG_VIEW_CONTROLLER)) {
         const float net_w = px(170.0f);
         ImGui::SetCursorScreenPos(ImVec2(play_x - net_w - px(12.0f), cta_y));
-        if (ImGui::Button(ui_text("NETPLAY"), ImVec2(net_w, play_h))) {
+        const int files_missing = launcher_model_game_files_missing(m);
+        ImGui::BeginDisabled(files_missing > 0);
+        const bool net_clicked = ImGui::Button(ui_text("NETPLAY"), ImVec2(net_w, play_h));
+        ImGui::EndDisabled();
+        if (files_missing > 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", ui_text("Select the missing game files first"));
+        if (net_clicked) {
             /* The fork first. Connecting used to start here, which meant a LAN
              * player dialled a lobby server they were never going to use --
              * np_enter_netplay does it now, and only for online. */
@@ -15126,7 +15292,9 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         /* No tooltip and no setup wizard while the launch is under way. */
     } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         const char* noun = m->rom_noun ? m->rom_noun : "ROM";
-        if (m->bios_name && launcher_model_bios_missing(m)) {
+        if (launcher_model_game_files_missing(m) > 0) {
+            ImGui::SetTooltip("%s", ui_text("Select the missing game files first"));
+        } else if (m->bios_name && launcher_model_bios_missing(m)) {
             ImGui::SetTooltip("Select the %s first", m->bios_name);
         } else if (m->has_bios && !m->setup_bios_ok &&
                    launcher_model_bundled_bios_offered(m)) {

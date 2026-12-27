@@ -37,6 +37,9 @@ static const ButtonDef kNesPadButtons[] = {
 #define LNG_NES_PAD_BUTTON_COUNT ((int)(sizeof(kNesPadButtons) / sizeof(kNesPadButtons[0])))
 
 // ---- panel composition --------------------------------------------------------
+// "files": a title that needs several games lists them (GameInfo.game_files);
+// the card is absent for every other title.
+static const char* const kPanelsDashboardNes[] = { "game", "controller", "files", NULL };
 // No "hotkeys" panel: the nesrecomp runner reads no config.ini [KeyMap] (its
 // hotkeys are hardcoded F5 turbo / F6 save / F7 load / F11 fullscreen in
 // main_runner.c), so a hotkey editor would write lines nothing reads. This
@@ -82,7 +85,7 @@ static const SystemProfile kSystemProfileNes = {
     // No [KeyMap] in the runner (see kPanelsSettingsNes) — opt into no
     // universal hotkeys at all so no editor row can ever appear.
     /* hotkeys_mask */ 0,
-    /* panels_dashboard  */ kPanelsDashboardCommon,
+    /* panels_dashboard  */ kPanelsDashboardNes,
     /* panels_settings   */ kPanelsSettingsNes,
     /* panels_controller */ kPanelsControllerCommon,
     /* screen_kind_names */ NULL,   // no screen-model cycle (has_screen_kind stays 0)

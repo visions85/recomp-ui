@@ -292,6 +292,11 @@ typedef struct {
     const RecompCardManager* card_manager;
     const RecompLauncherCCardPaths* card_paths;
     char        card_path_error[2][256];
+    /* The title's own list of files (GameInfo.game_files), borrowed; the rows
+     * as the host last gave them, and the refusal of the last pick. */
+    const RecompLauncherCGameFiles* game_files;
+    RecompLauncherCGameFile game_file[RECOMP_LAUNCHER_MAX_GAME_FILES];
+    char        game_file_error[512];
     /* Last host inspection of each host-card slot (card_paths->inspect);
      * host_card_inspected false = nothing reported (no inspector, no path,
      * or the host declined). */
@@ -1231,6 +1236,14 @@ void launcher_model_set_memcard_path(LauncherModel* m, int slot, const char* pat
 /* Host-managed path slots, distinct from PS1 inspection/formatting. A rejected
  * edit leaves Settings unchanged and supplies card_path_error[slot]. */
 int launcher_model_host_card_slot_count(const LauncherModel* m);
+// Game files (GameInfo.game_files). Count is 0 when the host lists none.
+// missing: rows that are not ok; PLAY waits for 0. choose: hand a pick to the
+// host; true when it took it (every row is then read again, and the boot row's
+// file becomes the ROM), false with game_file_error set.
+int  launcher_model_game_file_count(const LauncherModel* m);
+int  launcher_model_game_files_missing(const LauncherModel* m);
+void launcher_model_refresh_game_files(LauncherModel* m);
+bool launcher_model_choose_game_file(LauncherModel* m, int index, const char* path);
 int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path,
                                     int create);
 /* The optional members of RecompLauncherCCardPaths. Without enable_switch a

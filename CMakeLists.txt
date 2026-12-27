@@ -946,6 +946,25 @@ if(BUILD_TESTING)
     set_tests_properties(recomp-ui-launcher-host-card PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/launcher-host-card-test")
 
+    # Game files (GameInfo.game_files): the title's rows, PLAY waiting for all of
+    # them, accepted and refused picks, the boot row and the remembered ROM.
+    add_executable(recomp-ui-launcher-game-files-test
+        tests/launcher_game_files_test.c
+        src/common/crc32.c
+        src/common/sha1.c
+        src/common/sha256.c
+        src/common/ips_patch.c
+        src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-launcher-game-files-test PRIVATE
+        src src/common src/consoles/psx)
+    target_link_libraries(recomp-ui-launcher-game-files-test PRIVATE ${RUI_SDL_TARGET})
+    set_target_properties(recomp-ui-launcher-game-files-test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/launcher-game-files-test")
+    add_test(NAME recomp-ui-launcher-game-files
+             COMMAND $<TARGET_FILE:recomp-ui-launcher-game-files-test>)
+    set_tests_properties(recomp-ui-launcher-game-files PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/launcher-game-files-test")
+
     # SNES first-launch input defaults: a gamepad slot with no GUID binds the
     # live pad (so the Input source box names it instead of reading "Gamepad"),
     # and a pad with no saved profile takes the console default deadzone.
