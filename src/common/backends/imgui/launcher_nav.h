@@ -26,7 +26,7 @@ static inline bool rui_nav_rehome_to_play(void) {
      * focus anyway. IsAnyItemActive() is already true by then. Both, so the
      * window is closed. */
     if (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive()) return false;
-    if (ImGui::IsPopupOpen(NULL, ImGuiPopupFlags_AnyPopupId |
+    if (ImGui::IsPopupOpen((const char*)NULL, ImGuiPopupFlags_AnyPopupId |
                                  ImGuiPopupFlags_AnyPopupLevel))
         return false;
     return ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||

@@ -1661,6 +1661,7 @@ void launcher_model_cancel_hk_capture(LauncherModel* m);
 const char* launcher_model_scale_label(const LauncherModel* m);        // "3x"
 const char* launcher_model_freq_label(const LauncherModel* m);         // "44100 Hz"
 const char* launcher_model_player_src_label(const LauncherModel* m, int player);
+const char* launcher_keyboard_source_name(int player);
 const char* launcher_button_name(LngButton b);
 const char* launcher_hotkey_name(LngHotkey h);
 const char* launcher_view_name(LngView v);

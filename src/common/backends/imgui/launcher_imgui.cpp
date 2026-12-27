@@ -42,6 +42,9 @@
 #include "launcher_sdlcompat.h"   // pulls the right SDL header + event shim
 
 #include "imgui.h"
+#if defined(__ANDROID__)
+#include "imgui_touch.h"
+#endif
 #include "consoles/ps2/ps2_background.hpp"
 #include "launcher_nav.h"
 #include "launcher_mod_button.h"
@@ -4213,7 +4216,7 @@ void draw_source_selectables(LauncherModel* m, int p) {
         if (ImGui::Selectable(ui_text("Keyboard"), kb))
             launcher_model_set_mouse_source(m, 0);
     } else {
-        if (ImGui::Selectable(ui_text("Keyboard"), m->s.player_src[p] == 1)) {
+        if (ImGui::Selectable(ui_text(launcher_keyboard_source_name(p)), m->s.player_src[p] == 1)) {
             choose(1, 0, nullptr, nullptr);
             if (psx) launcher_binds_refresh(m);
         }
@@ -4975,8 +4978,14 @@ void draw_dashboard(LauncherModel* m, const LauncherTheme& th, int logical_w) {
             if (game_p && ctrl_p) ImGui::SameLine(0, gap);
             if (ctrl_p) {
                 begin_container("dash_r", ImVec2(0, 0), ImGuiChildFlags_None);
+#if defined(__ANDROID__)
+                    // The first thing to do on a phone, and its screen shows one card.
+                    if (files_p) { files_p->draw(m, &th); ImGui::Dummy(ImVec2(0, 0)); }
+                    ctrl_p->draw(m, &th);
+#else
                     ctrl_p->draw(m, &th);
                     if (files_p) draw_files_card(files_p, m, th);
+#endif
                     // Paks stack directly under the controller cards they
                     // belong to (owner's ask). The column fills the body
                     // height and scrolls, the same way a multitap controller
@@ -14862,6 +14871,13 @@ void panel_files_draw(LauncherModel* m, const LauncherTheme* th) {
     const RecompLauncherCGameFiles& files = *m->game_files;
     eyebrow(files.heading ? files.heading : "GAME FILES");
     // Above the rows: a refusal has to be in view, however low the window is.
+#if defined(__ANDROID__)   // the rows are taller than a phone's screen: scrolled to when it is new
+    static char told[sizeof m->game_file_error];
+    if (std::strcmp(told, m->game_file_error)) {
+        std::memcpy(told, m->game_file_error, sizeof told);
+        if (told[0]) ImGui::SetScrollHereY(0.3f);
+    }
+#endif
     if (m->game_file_error[0]) {
         ImGui::PushStyleColor(ImGuiCol_Text, col(th->warn));
         ImGui::TextWrapped("%s", m->game_file_error);
@@ -14872,7 +14888,11 @@ void panel_files_draw(LauncherModel* m, const LauncherTheme* th) {
         ImGui::PopStyleColor();
     }
     const char* locked = files.locked ? files.locked(files.ctx) : nullptr;
+#if defined(__ANDROID__)
+    const float btn_w = px(96), btn_h = px(38);   // for a finger
+#else
     const float btn_w = px(84), btn_h = px(24);
+#endif
     float label_w = 0.0f;
     for (int i = 0; i < count; ++i) {
         const float w = ImGui::CalcTextSize(m->game_file[i].label).x;
@@ -14905,8 +14925,10 @@ void panel_files_draw(LauncherModel* m, const LauncherTheme* th) {
             char shown[1100];
             if (!row.ok)
                 elide_right(row.status[0] ? row.status : ui_text("Not found"), room, shown, sizeof(shown));
+#if !defined(__ANDROID__)   // the app's own copy: its folder's name says enough
             else if (row.folder)
                 elide_left(row.path, room, shown, sizeof(shown));
+#endif
             else
                 elide_right(path_basename(row.path), room, shown, sizeof(shown));
             ImGui::TextColored(col(row.ok ? th->text_muted : th->warn), "%s", shown);
@@ -16565,7 +16587,11 @@ void draw_skip_modal(LauncherModel* m) {
     if (ImGui::BeginPopupModal("Skip the launcher on boot?", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextWrapped("The launcher will no longer appear - the game boots straight in. "
+#ifdef __ANDROID__
+                           "To bring it back, open the menu in the game and look under System.");
+#else
                            "Run with \"--launcher\" to bring it back.");
+#endif
         ImGui::Spacing();
         if (ImGui::Button("Cancel", ImVec2(px(120), 0))) {
             launcher_model_skip_cancel(m); ImGui::CloseCurrentPopup();
@@ -17252,10 +17278,9 @@ std::string asset(const char* rel) {
         return launcher_directory_utf8_bytes(root.parent_path()/std::filesystem::u8path(path));
     }
 
-#if defined(__ANDROID__)
-    const char* base = SDL_AndroidGetInternalStoragePath();
-#else
     const char* base = SDL_GetBasePath();
+#if defined(__ANDROID__)
+    if (!base) base = SDL_AndroidGetInternalStoragePath();   // a host without a folder of its own
 #endif
     std::string out = normalized_path(base ? base : "");
     if (!out.empty() && !path.empty() && out.back() != '/')
@@ -17770,6 +17795,16 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         LNG_ImplSDL_NewFrame();
         apply_logical_display(p);   // logical DisplaySize + pixel-density frame
         ImGui::NewFrame();
+#if defined(__ANDROID__)
+        static ImGuiTouch touch;
+        imgui_touch_frame(touch, px(1));
+        // The system's keyboard, while a text field has the focus.
+        static bool keyboard = false;
+        if (io.WantTextInput != keyboard) {
+            keyboard = io.WantTextInput;
+            if (keyboard) SDL_StartTextInput(); else SDL_StopTextInput();
+        }
+#endif
         if (m->fixed_controller && m->fixed_controller->test_input &&
             (m->view != LNG_VIEW_DASHBOARD ||
              launcher_model_controller_port(m, launcher_model_player_tab(m)) != m->fixed_controller->port)) {
@@ -17795,7 +17830,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             m->view != LNG_VIEW_NETPLAY && m->view != LNG_VIEW_NETPLAY_MODE &&
             m->view != LNG_VIEW_NETPLAY_SIGNIN && m->view != LNG_VIEW_LOBBY &&
             !ImGui::IsAnyItemActive() &&
-            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+            !ImGui::IsPopupOpen((const char*)nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
             const auto request = launch_commit.prepare_if_changed(
                 m->mods, m->in_session, launcher_model_effective_rom_path(m));
             if (request == LauncherModPreparation::Request::Failed) {

@@ -69,6 +69,11 @@ bool launcher_native_file_picker_available(void);
 typedef int (*LauncherAndroidOpenFile)(const char* title, const char* const* patterns,
                                        int num_patterns, char* out_path, size_t out_cap);
 void launcher_set_android_open_file_picker(LauncherAndroidOpenFile open_file);
+// The same for a folder: the callback copies what the player granted access to
+// into the app's own storage and returns that folder. Without it a folder is
+// picked in the built-in browser.
+typedef int (*LauncherAndroidOpenFolder)(const char* title, char* out_path, size_t out_cap);
+void launcher_set_android_open_folder_picker(LauncherAndroidOpenFolder open_folder);
 #endif
 
 // Open the OS "choose a folder" dialog (for the MSU-1 music folder). Returns

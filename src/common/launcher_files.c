@@ -821,6 +821,12 @@ static LauncherAndroidOpenFile android_open_file;
 void launcher_set_android_open_file_picker(LauncherAndroidOpenFile open_file) {
     android_open_file = open_file;
 }
+
+static LauncherAndroidOpenFolder android_open_folder;
+
+void launcher_set_android_open_folder_picker(LauncherAndroidOpenFolder open_folder) {
+    android_open_folder = open_folder;
+}
 #endif
 
 bool launcher_native_file_picker_available(void) {
@@ -875,9 +881,8 @@ int launcher_try_pick_folder_in(const char* title, const char* start_dir,
     out_path[0] = '\0';
 
 #if defined(__ANDROID__)
-    (void)title;
     (void)start_dir;
-    return -1;
+    return android_open_folder ? android_open_folder(title, out_path, out_cap) : -1;
 #elif defined(__linux__)
     return linux_pick_folder(title, start_dir, out_path, out_cap);
 #elif defined(__APPLE__)

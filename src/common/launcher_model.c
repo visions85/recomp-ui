@@ -84,6 +84,16 @@ static const char* kViewNames[8] = {
 };
 /* Index 3 (RECOMP_LAUNCHER_SRC_MOUSE) and 4 (RECOMP_LAUNCHER_SRC_GUNCON) exist
  * only where launcher_model_mouse/guncon_source_available() say so. */
+// On a phone the first player's keyboard stands for the buttons on the screen too.
+const char* launcher_keyboard_source_name(int player) {
+#if defined(__ANDROID__)
+    if (player == 0) return "Touch screen / keyboard";
+#else
+    (void)player;
+#endif
+    return "Keyboard";
+}
+
 static const char* kSrcNames[5]  = { "None", "Keyboard", "Gamepad", "PS1 Mouse", "GunCon" };
 
 static void safe_copy(char* dst, size_t cap, const char* src) {
@@ -3161,10 +3171,17 @@ static int lm_running_exe_dir(char* out, size_t cap) {
 #else
     {
         char mod[1024];
-        ssize_t n = readlink("/proc/self/exe", mod, sizeof(mod) - 1);
         char* slash;
+#if defined(__ANDROID__)
+        /* /proc/self/exe is Android's own app_process; the host names the
+         * folder its files are in the way an AppImage does. */
+        const char* outer = getenv("APPIMAGE");
+        if (!outer || (size_t)snprintf(mod, sizeof(mod), "%s", outer) >= sizeof(mod)) return 0;
+#else
+        ssize_t n = readlink("/proc/self/exe", mod, sizeof(mod) - 1);
         if (n <= 0) return 0;
         mod[n] = '\0';
+#endif
         slash = strrchr(mod, '/');
         if (!slash) return 0;
         *slash = '\0';
@@ -6016,6 +6033,7 @@ const char* launcher_model_player_src_label(const LauncherModel* m, int player) 
     // reflects whether mouse-aim is on. Every non-mouse game keeps kSrcNames.
     if (src == 1 && m->has_mouse_controls && player == 0)
         return m->s.mouse_enabled ? "Keyboard + Mouse" : "Keyboard";
+    if (src == 1) return launcher_keyboard_source_name(player);
     return kSrcNames[src];
 }
 
