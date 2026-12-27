@@ -689,6 +689,29 @@ static void reannounce_offer_on_change(void)
   snprintf(s_last, sizeof(s_last), "%s", now);
 }
 
+/* Ready again after a start that came to nothing.
+ *
+ * The server clears every ready when the host presses PLAY. A match that runs
+ * clears them for good reason; one that is refused here (a player not linked
+ * to the host yet) leaves the room seated and not ready, and no lobby_update
+ * follows for the lobby client to answer. The host then waits for a copy of
+ * the game that was there all along. About once a second, and only while this
+ * peer could start: a peer without its game stays not ready. */
+static int g_can_launch;
+static void rearm_ready_step(void)
+{
+  static unsigned s_tick;
+  if (!g_can_launch || !rnet_lobby_in_lobby() || rnet_lobby_local_ready() ||
+      rnet_lobby_local_is_spectator() || rnet_lobby_launch_pending()) {
+    s_tick = 0;
+    return;
+  }
+  if (++s_tick < 60)
+    return;
+  s_tick = 0;
+  (void)rnet_lobby_set_ready(1);
+}
+
 /* The mod runtime's cosmetic grant, through the hook when there is one. */
 static void mods_set_cosmetic_allow(const char *allow)
 {
@@ -1531,6 +1554,7 @@ static void cb_pump(void *ctx)
       !rnet_lobby_is_host() && !rnet_lobby_local_ready())
     (void)rnet_lobby_set_ready(1);
   reannounce_offer_on_change();
+  rearm_ready_step();
 }
 
 static void cb_set_player_name(void *ctx, const char *name)
@@ -2545,10 +2569,9 @@ static int cb_set_ready(void *ctx, int ready)
 static void cb_local_launch_gate_set(void *ctx, int can_launch)
 {
   (void)ctx;
+  g_can_launch = can_launch != 0;
 #ifdef RNET_HAS_LAUNCH_BLOCKED
   rnet_lobby_set_launch_blocked(!can_launch);
-#else
-  (void)can_launch;
 #endif
 }
 
