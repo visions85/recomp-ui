@@ -14983,6 +14983,72 @@ const LauncherPanel kPanelRegistry[] = {
 // running cursor) so it is pixel-identical on every view and the CTA's glow
 // always has clearance below the divider — Settings has less body content, and
 // a cursor-relative footer let the glow ride up into the rule.
+// A newer release (GameInfo.update_check): one line over the dashboard's cards,
+// with the page to get it from. Not in a running game, which it cannot replace.
+static void draw_update_line(LauncherModel* m, const LauncherTheme& th) {
+    const RecompLauncherCUpdateCheck* u = m->update_check;
+    if (!u || !u->newer || !u->page_url || m->in_session) return;
+    const char* version = u->newer(u->ctx);
+    if (!version || !version[0]) return;
+    static bool failed;   // no browser came: the address itself, to type
+#if defined(__ANDROID__)
+    const float btn_h = px(38);   // for a finger
+#else
+    const float btn_h = px(28);
+#endif
+    const float pad = px(8), gap = px(8), h = btn_h + pad * 2.0f;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float full = ImGui::GetContentRegionAvail().x;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(at, ImVec2(at.x + full, at.y + h), imcol(th.accent2, 0.12f), px(6));
+    dl->AddRect(at, ImVec2(at.x + full, at.y + h), imcol(th.accent2, 0.6f), px(6));
+
+    const char* open_label = ui_text("Download page");
+    const char* skip_label = ui_text("Skip this version");
+    const float btn_pad = px(14) * 2.0f;
+    const float open_w = ImGui::CalcTextSize(open_label).x + btn_pad;
+    const float skip_w = u->skip ? ImGui::CalcTextSize(skip_label).x + btn_pad : 0.0f;
+    const float buttons = open_w + (u->skip ? gap + skip_w : 0.0f);
+
+    char text[320], shown[320];
+    const char* own = recomp_launcher_get_game_version();
+    if (failed)
+        std::snprintf(text, sizeof(text), "No browser opened. The page is %s", u->page_url);
+    else if (own[0])
+        std::snprintf(text, sizeof(text), "Version %s is out. You have %s.", version, own);
+    else
+        std::snprintf(text, sizeof(text), "Version %s is out.", version);
+    const float room = full - buttons - pad * 4.0f;
+    const float text_y = at.y + (h - ImGui::GetTextLineHeight()) * 0.5f;
+    ImGui::SetCursorScreenPos(ImVec2(at.x + pad * 1.5f, text_y));
+    elide_right(text, room, shown, sizeof(shown));
+    ImGui::TextUnformatted(shown);
+    const float used = ImGui::GetItemRectSize().x + px(10);
+    // The note only where it fits: the page says the same.
+    if (!failed && u->note && u->note[0] && used + ImGui::CalcTextSize(u->note).x <= room) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x + pad * 1.5f + used, text_y));
+        ImGui::TextColored(col(th.text_muted), "%s", u->note);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(at.x + full - pad - buttons, at.y + pad));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(px(8), (btn_h - ImGui::GetTextLineHeight()) * 0.5f));
+    if (ImGui::Button(open_label, ImVec2(open_w, btn_h))) {
+#if defined(LNG_SDL3)
+        failed = !SDL_OpenURL(u->page_url);
+#else
+        failed = SDL_OpenURL(u->page_url) != 0;
+#endif
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", u->page_url);
+    if (u->skip) {
+        ImGui::SameLine(0, gap);
+        if (ImGui::Button(skip_label, ImVec2(skip_w, btn_h))) u->skip(u->ctx, version);
+    }
+    ImGui::PopStyleVar();
+    ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + h));
+    ImGui::Dummy(ImVec2(0, px(4)));
+}
+
 void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float  fullw  = ImGui::GetContentRegionAvail().x;
@@ -15025,6 +15091,18 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
             ImVec2(origin.x, cta_y + (play_h - px(34.0f)) * 0.5f));
         if (ImGui::Button(ui_text("Restore Defaults"), ImVec2(px(150.0f), px(34.0f))))
             launcher_model_request_restore_defaults(m);
+    }
+    const RecompLauncherCUpdateCheck* const upd = m->update_check;
+    if (m->view == LNG_VIEW_SETTINGS && upd && upd->enabled_get && upd->enabled_set) {
+        const float left = launcher_model_can_restore_defaults(m) ? px(150.0f + 18.0f) : 0.0f;
+        ImGui::SetCursorScreenPos(
+            ImVec2(origin.x + left, cta_y + (play_h - ImGui::GetFrameHeight()) * 0.5f));
+        bool on = upd->enabled_get(upd->ctx) != 0;
+        if (ImGui::Checkbox(ui_text("Check for updates"), &on))
+            upd->enabled_set(upd->ctx, on ? 1 : 0);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip("%s", ui_text("When the launcher opens, look for a newer version. "
+                                            "Nothing is downloaded by itself."));
     }
     if (m->view == LNG_VIEW_LOBBY) {
         draw_lobby_footer(m, th, origin, cta_y, play_h, fullw);
@@ -16852,6 +16930,8 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     }
     ImGui::Dummy(ImVec2(0, px(12.0f)));
     (void)hp;
+
+    if (m->view == LNG_VIEW_DASHBOARD) draw_update_line(m, th);
 
     // Body: fixed-height child that scrolls when content overflows, so nothing
     // is ever clipped out of reach. The footer below stays fixed (in the fold).

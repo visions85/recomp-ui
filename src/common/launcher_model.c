@@ -602,6 +602,7 @@ void launcher_model_init(LauncherModel* m,
         m->card_manager = game->card_manager;
         m->card_paths = game->card_paths;
         m->game_files = game->game_files;
+        m->update_check = game->update_check;
         m->memcard_inspect_cb   = game->memcard_inspect;  // real memcard summary (PSX), or NULL
         m->bios_verify_cb       = game->bios_verify;
         m->persist_setup_cb     = game->persist_setup;

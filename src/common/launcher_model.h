@@ -297,6 +297,7 @@ typedef struct {
     const RecompLauncherCGameFiles* game_files;
     RecompLauncherCGameFile game_file[RECOMP_LAUNCHER_MAX_GAME_FILES];
     char        game_file_error[512];
+    const RecompLauncherCUpdateCheck* update_check;   /* GameInfo.update_check, borrowed */
     /* Last host inspection of each host-card slot (card_paths->inspect);
      * host_card_inspected false = nothing reported (no inspector, no path,
      * or the host declined). */

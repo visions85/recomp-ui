@@ -81,6 +81,10 @@ labels. That file also tracks, per console, the rows still waiting to move.
   single "Browse For ROM" button; PLAY waits for all rows. See
   [Game files](GAME_FILES.md).
 
+### Update check  (`GameInfo.update_check`; optional)
+- One line over the dashboard when the host knows of a newer release, with a button
+  that opens its page. See [Update check](UPDATE_CHECK.md).
+
 ### Video / Display  (always present)
 - **Base (universal):** Display + **Window scale** (+ Fullscreen-on-launch).
 - **Spec (per system):** SNES adds linear-filter + widescreen toggle; Genesis

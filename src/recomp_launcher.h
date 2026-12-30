@@ -1839,6 +1839,28 @@ typedef struct RecompLauncherCGameFiles {
 } RecompLauncherCGameFiles;
 #define RECOMP_LAUNCHER_HAS_GAME_FILES 1
 
+/* A newer release of the title (GameInfo.update_check). The host looks for it,
+ * in its own way and without blocking; the launcher only tells the player, in
+ * one line over the dashboard, and opens a page when asked. It downloads
+ * nothing and makes no request of its own. */
+typedef struct RecompLauncherCUpdateCheck {
+    void* ctx;
+    /* Required. The newer release's version, e.g. "1.2.3", or NULL while there
+     * is none to tell about (not known yet, no answer, skipped, switched off).
+     * Called every frame the dashboard shows, on the UI thread: the first call
+     * may start the search, none may wait for it. */
+    const char* (*newer)(void* ctx);
+    const char* page_url;              /* required: the https page to open */
+    const char* note;                  /* optional: a few words after the line */
+    /* Optional: say no more about VERSION. NULL = no such button. */
+    void (*skip)(void* ctx, const char* version);
+    /* Optional, both or neither: the "Check for updates" box on the Settings
+     * page. The host remembers it. */
+    int  (*enabled_get)(void* ctx);
+    void (*enabled_set)(void* ctx, int enabled);
+} RecompLauncherCUpdateCheck;
+#define RECOMP_LAUNCHER_HAS_UPDATE_CHECK 1
+
 // One Transfer Pak slot's inspection result (filled by the tpak_inspect
 // callback below). The HOST owns all cartridge knowledge — header sniffing,
 // which Gen-1 charmap decodes the trainer name (ASCII for Stadium US, kana
@@ -2764,6 +2786,9 @@ typedef struct RecompLauncherCGameInfo {
      * the launcher's own remembered path (rom_cache_path) is not read.
      * Borrowed for the launcher's lifetime. */
     const RecompLauncherCGameFiles* game_files;
+    /* Optional: tells about a newer release (RecompLauncherCUpdateCheck). NULL
+     * shows nothing. Borrowed for the launcher's lifetime. */
+    const RecompLauncherCUpdateCheck* update_check;
 } RecompLauncherCGameInfo;
 #define RECOMP_LAUNCHER_HAS_HOST_CARD_PATHS 1
 #define RECOMP_LAUNCHER_HAS_NATIVE_SAVE_BYTES 1
