@@ -814,6 +814,16 @@ if(BUILD_TESTING)
         COMMAND $<TARGET_FILE:recomp-ui-launcher-cover-test>
                 ${CMAKE_CURRENT_BINARY_DIR})
 
+    # A file posted with the system's curl: the test program itself is started
+    # in curl's place, so nothing leaves it.
+    add_executable(recomp-ui-launcher-cover-send-test tests/launcher_cover_send_test.c)
+    target_include_directories(recomp-ui-launcher-cover-send-test PRIVATE src src/common)
+    if(UNIX)
+        target_link_libraries(recomp-ui-launcher-cover-send-test PRIVATE Threads::Threads)
+    endif()
+    add_test(NAME recomp-ui-launcher-cover-send
+        COMMAND $<TARGET_FILE:recomp-ui-launcher-cover-send-test> "${CMAKE_CURRENT_BINARY_DIR}")
+
     if(UNIX AND NOT APPLE AND NOT ANDROID)
         add_executable(recomp-ui-launcher-cover-api24-test tests/launcher_cover_test.c)
         target_include_directories(recomp-ui-launcher-cover-api24-test PRIVATE src src/common)

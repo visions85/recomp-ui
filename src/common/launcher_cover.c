@@ -47,6 +47,8 @@ typedef char cover_tool_char;
 #define COVER_MIN_SIDE 64
 #define COVER_MAX_SIDE 4096
 #define COVER_WAIT_MS 30000
+#define COVER_SEND_SECONDS "900"              /* a slow line may need minutes for a file */
+#define COVER_SEND_WAIT_MS 910000
 #define COVER_JOB_SERIALS 4
 
 /* ---- serial and address ---- */
@@ -257,15 +259,10 @@ static int cover_url_is_plain(const char* url) {
 }
 
 /* The three digits that curl printed for -w %{http_code}; 0 for anything else. */
-static int cover_read_code(const char* path) {
-    char text[8];
-    size_t got, i;
+static int cover_code(const char* text, size_t got) {
+    size_t i;
     int code = 0;
-    FILE* f = fopen(path, "rb");
 
-    if (!f) return 0;
-    got = fread(text, 1, sizeof(text), f);
-    fclose(f);
     if (got < 3 || (got > 3 && text[3] >= '0' && text[3] <= '9')) return 0;
     for (i = 0; i < 3; ++i) {
         if (text[i] < '0' || text[i] > '9') return 0;
@@ -273,6 +270,27 @@ static int cover_read_code(const char* path) {
     }
     return code;
 }
+
+static int cover_read_code(const char* path) {
+    char text[8];
+    size_t got;
+    FILE* f = fopen(path, "rb");
+
+    if (!f) return 0;
+    got = fread(text, 1, sizeof(text), f);
+    fclose(f);
+    return cover_code(text, got);
+}
+
+/* One run of curl: gets `url` into `dest`, or posts the file `body` to it and
+ * puts the answer into `dest`. */
+typedef struct cover_request {
+    const char* url;
+    const char* dest;
+    const char* code_path;
+    const char* body; /* NULL: a plain request */
+    const char* type; /* the Content-Type line of `body` */
+} cover_request;
 
 #ifdef _WIN32
 
@@ -317,15 +335,38 @@ static int cover_cmd_arg(wchar_t* cmd, size_t cap, size_t* len, const wchar_t* a
     return 1;
 }
 
+/* The part of a path behind its last separator. */
+static const wchar_t* cover_leaf(const wchar_t* path) {
+    const wchar_t* leaf = path;
+    for (; *path; ++path) {
+        if (*path == L'\\' || *path == L'/') leaf = path + 1;
+    }
+    return leaf;
+}
+
 /* Starts `tool` hidden with the fixed argument list and waits for it.
  * Returns 1 when it ran and ended with exit code 0. */
-static int cover_run_tool(const wchar_t* tool, const char* url, const char* dest,
-                          const char* code_path) {
-    static const wchar_t* const fixed[] = {L"-s", L"-S", L"-L", L"--max-time", L"20", L"--proto",
-                                           L"=https", L"--proto-redir", L"=https", L"-o"};
+static int cover_run_tool(const wchar_t* tool, const cover_request* r) {
+    static const wchar_t* const get[] = {L"-s", L"-S", L"-L", L"--max-time", L"20", L"--proto",
+                                         L"=https", L"--proto-redir", L"=https", L"-o"};
+    static const wchar_t* const post[] = {L"-s", L"-S", L"--connect-timeout", L"20", L"--max-time",
+                                          L"" COVER_SEND_SECONDS, L"--proto", L"=https", L"-H",
+                                          L"Expect:", L"-H"};
+    const wchar_t* const* fixed = r->body ? post : get;
+    const size_t fixed_n = r->body ? sizeof(post) / sizeof(post[0]) : sizeof(get) / sizeof(get[0]);
+    /* `dest` of a plain request is read the way fopen reads it, so both name
+     * the same file. A posted file and its answer are UTF-8. */
+    const UINT page = r->body ? CP_UTF8 : AreFileApisANSI() ? CP_ACP : CP_OEMCP;
     wchar_t cmd[4096];
     wchar_t wdest[COVER_PATH_CAP + 8];
+    wchar_t wcode[COVER_PATH_CAP + 16];
+    wchar_t wbody[COVER_PATH_CAP + 8];
+    wchar_t wdir[COVER_PATH_CAP + 8];
+    wchar_t at_body[COVER_PATH_CAP + 16];
+    wchar_t wtype[128];
     wchar_t wurl[COVER_URL_CAP];
+    const wchar_t* dir = NULL;
+    const wchar_t* out_name = wdest;
     size_t len = 0;
     size_t i;
     SECURITY_ATTRIBUTES sa;
@@ -335,19 +376,39 @@ static int cover_run_tool(const wchar_t* tool, const char* url, const char* dest
     DWORD exit_code = 1;
     int ok = 0;
 
-    /* `dest` is read the way fopen reads it, so both name the same file. */
-    if (!MultiByteToWideChar(AreFileApisANSI() ? CP_ACP : CP_OEMCP, 0, dest, -1, wdest,
-                             (int)(sizeof(wdest) / sizeof(wdest[0]))))
+    if (!MultiByteToWideChar(page, 0, r->dest, -1, wdest, (int)(sizeof(wdest) / sizeof(wdest[0]))) ||
+        !MultiByteToWideChar(page, 0, r->code_path, -1, wcode, (int)(sizeof(wcode) / sizeof(wcode[0]))))
         return 0;
-    for (i = 0; url[i] && i + 1 < COVER_URL_CAP; ++i) wurl[i] = (wchar_t)(unsigned char)url[i];
+    for (i = 0; r->url[i] && i + 1 < COVER_URL_CAP; ++i) wurl[i] = (wchar_t)(unsigned char)r->url[i];
     wurl[i] = L'\0';
+    if (r->body) {
+        /* The system's curl opens files by names in the old code page. So it
+         * starts in the folder of the two files, and gets their plain names. */
+        size_t n;
+        if (!MultiByteToWideChar(CP_UTF8, 0, r->body, -1, wbody, (int)(sizeof(wbody) / sizeof(wbody[0]))) ||
+            !MultiByteToWideChar(CP_UTF8, 0, r->type, -1, wtype, (int)(sizeof(wtype) / sizeof(wtype[0]))))
+            return 0;
+        n = (size_t)(cover_leaf(wbody) - wbody);
+        if (n == 0 || n != (size_t)(cover_leaf(wdest) - wdest) || wcsncmp(wbody, wdest, n) != 0) return 0;
+        memcpy(wdir, wbody, n * sizeof(wchar_t));
+        wdir[n] = L'\0';
+        dir = wdir;
+        out_name = cover_leaf(wdest);
+        at_body[0] = L'@';
+        wcscpy(at_body + 1, cover_leaf(wbody));
+    }
 
     cmd[0] = L'\0';
     if (!cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, tool)) return 0;
-    for (i = 0; i < sizeof(fixed) / sizeof(fixed[0]); ++i) {
+    for (i = 0; i < fixed_n; ++i) {
         if (!cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, fixed[i])) return 0;
     }
-    if (!cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, wdest) ||
+    if (r->body && (!cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, wtype) ||
+                    !cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, L"--data-binary") ||
+                    !cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, at_body) ||
+                    !cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, L"-o")))
+        return 0;
+    if (!cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, out_name) ||
         !cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, L"-w") ||
         !cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, L"%{http_code}") ||
         !cover_cmd_arg(cmd, sizeof(cmd) / sizeof(cmd[0]), &len, wurl))
@@ -358,7 +419,7 @@ static int cover_run_tool(const wchar_t* tool, const char* url, const char* dest
     memset(&sa, 0, sizeof(sa));
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = TRUE;
-    out_file = CreateFileA(code_path, GENERIC_WRITE,
+    out_file = CreateFileW(wcode, GENERIC_WRITE,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa,
                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (out_file == INVALID_HANDLE_VALUE) return 0;
@@ -375,8 +436,8 @@ static int cover_run_tool(const wchar_t* tool, const char* url, const char* dest
     si.hStdOutput = out_file;
     si.hStdError = nul;
     memset(&pi, 0, sizeof(pi));
-    if (CreateProcessW(tool, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
-        if (WaitForSingleObject(pi.hProcess, COVER_WAIT_MS) == WAIT_OBJECT_0) {
+    if (CreateProcessW(tool, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, dir, &si, &pi)) {
+        if (WaitForSingleObject(pi.hProcess, r->body ? COVER_SEND_WAIT_MS : COVER_WAIT_MS) == WAIT_OBJECT_0) {
             ok = GetExitCodeProcess(pi.hProcess, &exit_code) && exit_code == 0;
         } else {
             TerminateProcess(pi.hProcess, 1);
@@ -462,9 +523,10 @@ static char** cover_host_env(void) {
 
 /* Starts `tool` with the fixed argument list and waits for it. Returns 1 when
  * it ran and ended with exit code 0. */
-static int cover_run_tool(const char* tool, const char* url, const char* dest,
-                          const char* code_path) {
-    char* argv[16];
+static int cover_run_tool(const char* tool, const cover_request* r) {
+    char* argv[24];
+    char at_body[COVER_PATH_CAP + 8];
+    const int wait_ms = r->body ? COVER_SEND_WAIT_MS : COVER_WAIT_MS;
 #if !defined(__ANDROID__) || __ANDROID_API__ >= 28
     posix_spawn_file_actions_t actions;
 #endif
@@ -480,18 +542,30 @@ static int cover_run_tool(const char* tool, const char* url, const char* dest,
     argv[i++] = (char*)"curl";
     argv[i++] = (char*)"-s";
     argv[i++] = (char*)"-S";
-    argv[i++] = (char*)"-L";
+    if (r->body) {
+        snprintf(at_body, sizeof(at_body), "@%s", r->body);
+        argv[i++] = (char*)"--connect-timeout";
+        argv[i++] = (char*)"20";
+        argv[i++] = (char*)"-H";
+        argv[i++] = (char*)"Expect:";
+        argv[i++] = (char*)"-H";
+        argv[i++] = (char*)r->type;
+        argv[i++] = (char*)"--data-binary";
+        argv[i++] = at_body;
+    } else {
+        argv[i++] = (char*)"-L";
+        argv[i++] = (char*)"--proto-redir";
+        argv[i++] = (char*)"=https";
+    }
     argv[i++] = (char*)"--max-time";
-    argv[i++] = (char*)"20";
+    argv[i++] = (char*)(r->body ? COVER_SEND_SECONDS : "20");
     argv[i++] = (char*)"--proto";
     argv[i++] = (char*)"=https";
-    argv[i++] = (char*)"--proto-redir";
-    argv[i++] = (char*)"=https";
     argv[i++] = (char*)"-o";
-    argv[i++] = (char*)dest;
+    argv[i++] = (char*)r->dest;
     argv[i++] = (char*)"-w";
     argv[i++] = (char*)"%{http_code}";
-    argv[i++] = (char*)url;
+    argv[i++] = (char*)r->url;
     argv[i] = NULL;
 
     /* Android API 24-27 has fork/exec but not posix_spawn. Prepare everything
@@ -501,7 +575,7 @@ static int cover_run_tool(const char* tool, const char* url, const char* dest,
     pid = fork();
     if (pid == 0) {
         int null_fd = open("/dev/null", O_RDWR);
-        int code_fd = open(code_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        int code_fd = open(r->code_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
         int null_source, code_source;
         if (null_fd < 0 || code_fd < 0) _exit(127);
         /* An inherited standard descriptor may be closed. Move both sources
@@ -527,7 +601,7 @@ static int cover_run_tool(const char* tool, const char* url, const char* dest,
      * standard output, and nowhere for its messages. */
     if (posix_spawn_file_actions_init(&actions) != 0) return 0;
     if (posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) != 0 ||
-        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, code_path,
+        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, r->code_path,
                                          O_WRONLY | O_CREAT | O_TRUNC, 0600) != 0 ||
         posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) != 0) {
         posix_spawn_file_actions_destroy(&actions);
@@ -541,12 +615,12 @@ static int cover_run_tool(const char* tool, const char* url, const char* dest,
 #endif
 
     for (;;) {
-        const pid_t r = waitpid(pid, &status, WNOHANG);
+        const pid_t ended = waitpid(pid, &status, WNOHANG);
         struct timespec nap;
 
-        if (r == pid) break;
-        if (r < 0 && errno != EINTR) return 0;
-        if (waited >= COVER_WAIT_MS) {
+        if (ended == pid) break;
+        if (ended < 0 && errno != EINTR) return 0;
+        if (waited >= wait_ms) {
             kill(pid, SIGKILL);
             while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
             }
@@ -566,6 +640,7 @@ static int cover_run_tool(const char* tool, const char* url, const char* dest,
  * has no fixed path in it. */
 static int cover_fetch_with(const cover_tool_char* tool, const char* url, const char* dest) {
     char code_path[COVER_PATH_CAP + 8];
+    cover_request r = {url, dest, code_path, NULL, NULL};
     int ran, code;
 
     if (!cover_url_is_plain(url) || !dest || !dest[0] || strlen(dest) >= COVER_PATH_CAP) return 2;
@@ -573,7 +648,7 @@ static int cover_fetch_with(const cover_tool_char* tool, const char* url, const 
     /* curl writes no file for an empty answer. An old file must not pass for
      * a new one. */
     remove(dest);
-    ran = cover_run_tool(tool, url, dest, code_path);
+    ran = cover_run_tool(tool, &r);
     code = cover_read_code(code_path);
     remove(code_path);
     if (ran && code == 200) return 0;
@@ -587,6 +662,50 @@ int launcher_cover_fetch_curl(void* ctx, const char* url, const char* dest) {
     (void)ctx;
     if (!cover_tool_path(tool, COVER_TOOL_CAP)) return 3;
     return cover_fetch_with(tool, url, dest);
+}
+
+/* The answer's status as cover_read_code reads it; paths in UTF-8. */
+static int cover_take_code(const char* path) {
+#ifdef _WIN32
+    wchar_t wide[COVER_PATH_CAP + 16];
+    char text[8];
+    size_t got;
+    FILE* f;
+
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, (int)(sizeof(wide) / sizeof(wide[0])))) return 0;
+    f = _wfopen(wide, L"rb");
+    if (!f) return 0;
+    got = fread(text, 1, sizeof(text), f);
+    fclose(f);
+    _wremove(wide);
+    return cover_code(text, got);
+#else
+    const int code = cover_read_code(path);
+    remove(path);
+    return code;
+#endif
+}
+
+static int cover_send_with(const cover_tool_char* tool, const char* url, const char* file,
+                           const char* type, const char* answer) {
+    char code_path[COVER_PATH_CAP + 8];
+    cover_request r = {url, answer, code_path, file, type};
+    int ran, code;
+
+    if (!cover_url_is_plain(url) || !file || !file[0] || strlen(file) >= COVER_PATH_CAP || !answer ||
+        !answer[0] || strlen(answer) >= COVER_PATH_CAP || !type || strlen(type) >= 100)
+        return 0;
+    snprintf(code_path, sizeof(code_path), "%s.code", answer);
+    ran = cover_run_tool(tool, &r);
+    code = cover_take_code(code_path);
+    return ran ? code : 0;
+}
+
+int launcher_cover_send_curl(const char* url, const char* file, const char* type, const char* answer) {
+    cover_tool_char tool[COVER_TOOL_CAP];
+
+    if (!cover_tool_path(tool, COVER_TOOL_CAP)) return -1;
+    return cover_send_with(tool, url, file, type, answer);
 }
 
 int launcher_cover_tool_available(void) {

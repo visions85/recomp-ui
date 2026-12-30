@@ -832,7 +832,10 @@ static void test_closed_stdio(const char* self) {
             unsigned fd;
             for (fd = 0; fd < 3; ++fd)
                 if (mask & (1u << fd)) close((int)fd);
-            _exit(cover_run_tool(self, URL_SLUS, "/unused", code) ? 0 : 1);
+            {
+                const cover_request r = {URL_SLUS, "/unused", code, NULL, NULL};
+                _exit(cover_run_tool(self, &r) ? 0 : 1);
+            }
         }
         if (child > 0) {
             do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);

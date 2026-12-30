@@ -80,6 +80,21 @@ typedef int (*LauncherCoverFetchFn)(void* ctx, const char* url, const char* dest
  * digits and / . - _ after "https://". `ctx` is not used. */
 int launcher_cover_fetch_curl(void* ctx, const char* url, const char* dest);
 
+/* Posts `file` to `url` with the same curl and puts the answer into `answer`.
+ * `type` is the whole header line, "Content-Type: application/zip". Returns
+ * the server's status (200, 429, ...), 0 when there was no answer, and -1 when
+ * this system has no curl. Waits for the upload, 15 minutes at the most: not
+ * for the program's own thread. `answer` is the caller's to read and remove.
+ *
+ * Paths are UTF-8 on every system. On Windows both files are in one folder,
+ * in which curl starts, and their own names are plain ASCII: the system's curl
+ * cannot open a name that the old code page has no letters for.
+ * Arguments: -s -S --connect-timeout 20 --max-time 900 --proto =https
+ *            -H Expect: -H <type> --data-binary @<file> -o <answer>
+ *            -w %{http_code} <url>
+ * A redirect is not followed: it is an answer like any other. */
+int launcher_cover_send_curl(const char* url, const char* file, const char* type, const char* answer);
+
 /* 1 when launcher_cover_fetch_curl has a curl to start on this system. No
  * process is started to find out: Windows and macOS test the file, Linux
  * searches PATH for an executable file named curl. */
