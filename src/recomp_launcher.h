@@ -1805,7 +1805,8 @@ typedef struct RecompLauncherCCardPaths {
  * not enough, such as several cartridges, or a folder with another game's
  * files. The dashboard lists them in a GAME FILES card, one row each with its
  * state, its file and a Browse button; the card stands in for the single
- * "Browse For ROM" button. PLAY and NETPLAY wait until every row is ok.
+ * "Browse For ROM" button. PLAY and NETPLAY wait until every row is ok, but
+ * for the optional ones.
  * The console's SystemProfile lists the "files" panel (NES does). */
 #define RECOMP_LAUNCHER_MAX_GAME_FILES 16
 typedef struct RecompLauncherCGameFile {
@@ -1816,7 +1817,17 @@ typedef struct RecompLauncherCGameFile {
     int  ok;             /* 1: the host has this file and can use it */
     int  folder;         /* 1: Browse picks a folder */
     int  boot;           /* 1: this file is the image PLAY starts (one row) */
+    int  optional;       /* 1: PLAY does not wait for it; while it is not ok it
+                            shows its status as a plain note, not a warning */
 } RecompLauncherCGameFile;
+/* A setting of the title's own that depends on its files, e.g. a language that
+ * needs another region's game: a dropdown under the count of files. */
+typedef struct RecompLauncherCGameChoice {
+    const char* label;                 /* e.g. "Language" */
+    const char* const* values;         /* what the dropdown lists */
+    int value_count;
+    const char* tip;                   /* shown while the mouse is on the row; may be NULL */
+} RecompLauncherCGameChoice;
 typedef struct RecompLauncherCGameFiles {
     void* ctx;
     const char* heading;               /* the card's title; NULL = "GAME FILES" */
@@ -1836,8 +1847,19 @@ typedef struct RecompLauncherCGameFiles {
      * in use), or NULL while they can. */
     const char* (*locked)(void* ctx);
     const char* hint;                  /* a line under the rows while one is missing; may be NULL */
+    /* Optional: CHOICE_COUNT choices. The host remembers them. With choice_get
+     * and choice_set, both required then; called on the UI thread, get every
+     * frame. choice_locked (optional): a UTF-8 reason why the choice can't be
+     * made now, which greys the row and is its tip, or NULL. */
+    const RecompLauncherCGameChoice* choices;
+    int choice_count;
+    int  (*choice_get)(void* ctx, int index);              /* an index into its values */
+    void (*choice_set)(void* ctx, int index, int value);
+    const char* (*choice_locked)(void* ctx, int index);
 } RecompLauncherCGameFiles;
 #define RECOMP_LAUNCHER_HAS_GAME_FILES 1
+#define RECOMP_LAUNCHER_HAS_OPTIONAL_GAME_FILES 1
+#define RECOMP_LAUNCHER_HAS_GAME_CHOICES 1
 
 /* A newer release of the title (GameInfo.update_check). The host looks for it,
  * in its own way and without blocking; the launcher only tells the player, in

@@ -2713,6 +2713,38 @@ static void draw_cover_line(const LauncherTheme& th, ImVec2 slot_min, ImVec2 slo
                 nullptr, x1 - x0 - px(12.0f));
 }
 
+// The title's own choices (GameInfo.game_files choices), a dropdown each. The
+// whole row has the tip: why it is grey, or what it does.
+static void draw_game_choices(LauncherModel* m, const LauncherTheme& th) {
+    const int count = launcher_model_game_choice_count(m);
+    for (int i = 0; i < count; ++i) {
+        const RecompLauncherCGameChoice& c = m->game_files->choices[i];
+        const char* locked = launcher_model_game_choice_locked(m, i);
+        const int now = launcher_model_game_choice(m, i);
+        std::vector<SettingsChoice> values;
+        for (int v = 0; v < c.value_count; ++v) values.push_back({v, c.values[v]});
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float right = at.x + ImGui::GetContentRegionAvail().x;
+        ImGui::PushID(i);
+        ImGui::BeginDisabled(locked != nullptr);
+        const int picked = settings_combo_row(c.label, th, "##game_choice", values.data(), c.value_count, now);
+        ImGui::EndDisabled();
+        ImGui::PopID();
+        const char* tip = locked ? locked : c.tip;
+        if (tip && ImGui::IsWindowHovered() &&
+            ImGui::IsMouseHoveringRect(at, ImVec2(right, at.y + ImGui::GetFrameHeight()))) {
+            // Over the row, not beside the mouse: the values stay in view.
+            ImGui::SetNextWindowPos(ImVec2(at.x, at.y - px(4)), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(px(360));
+            ImGui::TextUnformatted(ui_text(tip));
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+        if (picked != now) launcher_model_choose_game_choice(m, i, picked);
+    }
+}
+
 void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = false) {
     if (!begin_panel("game", 0, fill_h)) { end_panel(); return; }
     // No "GAME" eyebrow: the box art itself tells the user this is the game.
@@ -2833,8 +2865,8 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         const bool verified = own_word ? launcher_model_rom_verified(m) : !missing;
         char line[64];
         if (own_word) launcher_model_rom_headline(m, line, sizeof(line));
-        else if (missing) snprintf(line, sizeof(line), ui_text("%d of %d games missing"), missing, files);
-        else snprintf(line, sizeof(line), ui_text("All %d games found"), files);
+        else if (missing) snprintf(line, sizeof(line), ui_text("%d of %d games missing"), missing, launcher_model_game_files_needed(m));
+        else snprintf(line, sizeof(line), ui_text("All %d games found"), launcher_model_game_files_needed(m));
         float w = ImGui::GetTextLineHeight() + px(6) + ImGui::CalcTextSize(line).x;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availw - w) * 0.5f);
         state_mark(verified, th);
@@ -2857,6 +2889,7 @@ void draw_game_panel(LauncherModel* m, const LauncherTheme& th, bool fill_h = fa
         }
     }
     ImGui::Dummy(ImVec2(0, px(10)));
+    draw_game_choices(m, th);
 
     // Metadata a PLAYER cares about — just Region + File. The "is my ROM good?"
     // question is answered by the ROM-verified line above; raw size and CRC/SHA
@@ -14913,7 +14946,16 @@ void panel_files_draw(LauncherModel* m, const LauncherTheme* th) {
             ImGui::TableNextRow(ImGuiTableRowFlags_None, btn_h);
             ImGui::TableNextColumn();
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (btn_h - ImGui::GetTextLineHeight()) * 0.5f);
-            state_mark(row.ok != 0, *th);
+            const bool quiet = !row.ok && row.optional;   // not there, and not needed: a dash, no warning
+            if (quiet) {
+                const float s = ImGui::GetTextLineHeight();
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + s * 0.25f, p.y + s * 0.5f), ImVec2(p.x + s * 0.75f, p.y + s * 0.5f),
+                                                    ImGui::GetColorU32(col(th->text_muted)), px(2));
+                ImGui::Dummy(ImVec2(s, s));
+            } else {
+                state_mark(row.ok != 0, *th);
+            }
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(row.label);
@@ -14931,7 +14973,7 @@ void panel_files_draw(LauncherModel* m, const LauncherTheme* th) {
 #endif
             else
                 elide_right(path_basename(row.path), room, shown, sizeof(shown));
-            ImGui::TextColored(col(row.ok ? th->text_muted : th->warn), "%s", shown);
+            ImGui::TextColored(col(row.ok || quiet ? th->text_muted : th->warn), "%s", shown);
             const bool hovered = ImGui::IsItemHovered();
             if (note) {
                 ImGui::SameLine(0.0f, px(8));

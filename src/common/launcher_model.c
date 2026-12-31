@@ -4482,8 +4482,39 @@ int launcher_model_game_file_count(const LauncherModel* m) {
 int launcher_model_game_files_missing(const LauncherModel* m) {
     int missing = 0;
     for (int i = launcher_model_game_file_count(m); i-- > 0;)
-        missing += !m->game_file[i].ok;
+        missing += !m->game_file[i].ok && !m->game_file[i].optional;
     return missing;
+}
+
+int launcher_model_game_files_needed(const LauncherModel* m) {
+    int needed = 0;
+    for (int i = launcher_model_game_file_count(m); i-- > 0;)
+        needed += !m->game_file[i].optional;
+    return needed;
+}
+
+int launcher_model_game_choice_count(const LauncherModel* m) {
+    const RecompLauncherCGameFiles* f = m->game_files;
+    return f && f->choices && f->choice_get && f->choice_set && f->choice_count > 0 ? f->choice_count : 0;
+}
+
+int launcher_model_game_choice(const LauncherModel* m, int index) {
+    if (index < 0 || index >= launcher_model_game_choice_count(m)) return 0;
+    const int value = m->game_files->choice_get(m->game_files->ctx, index);
+    return value < 0 || value >= m->game_files->choices[index].value_count ? 0 : value;
+}
+
+const char* launcher_model_game_choice_locked(const LauncherModel* m, int index) {
+    if (index < 0 || index >= launcher_model_game_choice_count(m) || !m->game_files->choice_locked) return NULL;
+    return m->game_files->choice_locked(m->game_files->ctx, index);
+}
+
+bool launcher_model_choose_game_choice(LauncherModel* m, int index, int value) {
+    if (index < 0 || index >= launcher_model_game_choice_count(m)) return false;
+    if (value < 0 || value >= m->game_files->choices[index].value_count) return false;
+    if (value == launcher_model_game_choice(m, index) || launcher_model_game_choice_locked(m, index)) return false;
+    m->game_files->choice_set(m->game_files->ctx, index, value);
+    return true;
 }
 
 void launcher_model_refresh_game_files(LauncherModel* m) {

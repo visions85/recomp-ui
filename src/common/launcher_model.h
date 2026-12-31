@@ -1242,7 +1242,14 @@ int launcher_model_host_card_slot_count(const LauncherModel* m);
 // host; true when it took it (every row is then read again, and the boot row's
 // file becomes the ROM), false with game_file_error set.
 int  launcher_model_game_file_count(const LauncherModel* m);
-int  launcher_model_game_files_missing(const LauncherModel* m);
+int  launcher_model_game_files_missing(const LauncherModel* m);   /* of the needed ones */
+int  launcher_model_game_files_needed(const LauncherModel* m);    /* the rows that are not optional */
+// The title's own choices beside its files (0: none). choice: the value in use.
+// choose_game: true when the host was told (a new value, not locked).
+int  launcher_model_game_choice_count(const LauncherModel* m);
+int  launcher_model_game_choice(const LauncherModel* m, int index);
+const char* launcher_model_game_choice_locked(const LauncherModel* m, int index);
+bool launcher_model_choose_game_choice(LauncherModel* m, int index, int value);
 void launcher_model_refresh_game_files(LauncherModel* m);
 bool launcher_model_choose_game_file(LauncherModel* m, int index, const char* path);
 int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path,
