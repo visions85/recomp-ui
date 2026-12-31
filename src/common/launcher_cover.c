@@ -49,6 +49,8 @@ typedef char cover_tool_char;
 #define COVER_WAIT_MS 30000
 #define COVER_SEND_SECONDS "900"              /* a slow line may need minutes for a file */
 #define COVER_SEND_WAIT_MS 910000
+#define COVER_LARGE_SECONDS "3600"            /* a download of the title's own, as long as it moves */
+#define COVER_LARGE_WAIT_MS 3610000
 #define COVER_JOB_SERIALS 4
 
 /* ---- serial and address ---- */
@@ -244,18 +246,31 @@ int launcher_cover_check_file(const char* path, int* w, int* h) {
 
 /* Only a plain https address goes on a command line. The address this module
  * builds has this shape. */
-static int cover_url_is_plain(const char* url) {
+static int cover_url_rest_is_plain(const char* url, size_t from) {
     size_t i;
 
-    if (!url || strncmp(url, "https://", 8) != 0) return 0;
-    for (i = 8; url[i]; ++i) {
+    for (i = from; url[i]; ++i) {
         const char c = url[i];
         if (i >= COVER_URL_CAP - 1) return 0;
         if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) continue;
         if (c == '/' || c == '.' || c == '-' || c == '_') continue;
         return 0;
     }
-    return i > 8;
+    return i > from;
+}
+static int cover_url_is_plain(const char* url) {
+    return url && strncmp(url, "https://", 8) == 0 && cover_url_rest_is_plain(url, 8);
+}
+
+/* "http://127.0.0.1:8000/file": a server on this very computer, for a title's
+ * own tests of its downloads. */
+static int cover_url_is_local(const char* url) {
+    static const char start[] = "http://127.0.0.1:";
+    size_t i = sizeof(start) - 1;
+
+    if (!url || strncmp(url, start, i) != 0 || url[i] < '0' || url[i] > '9') return 0;
+    while (url[i] >= '0' && url[i] <= '9') ++i;
+    return url[i] == '/' && cover_url_rest_is_plain(url, i);
 }
 
 /* The three digits that curl printed for -w %{http_code}; 0 for anything else. */
@@ -290,7 +305,15 @@ typedef struct cover_request {
     const char* code_path;
     const char* body; /* NULL: a plain request */
     const char* type; /* the Content-Type line of `body` */
+    int large;        /* a download that may take as long as it moves */
+    int (*stop)(void* ctx); /* asked while curl runs; may be NULL */
+    void* ctx;
 } cover_request;
+
+static int cover_stopped(const cover_request* r) { return r->stop && r->stop(r->ctx); }
+static int cover_wait_ms(const cover_request* r) {
+    return r->body ? COVER_SEND_WAIT_MS : r->large ? COVER_LARGE_WAIT_MS : COVER_WAIT_MS;
+}
 
 #ifdef _WIN32
 
@@ -352,11 +375,21 @@ static int cover_run_tool(const wchar_t* tool, const cover_request* r) {
     static const wchar_t* const post[] = {L"-s", L"-S", L"--connect-timeout", L"20", L"--max-time",
                                           L"" COVER_SEND_SECONDS, L"--proto", L"=https", L"-H",
                                           L"Expect:", L"-H"};
-    const wchar_t* const* fixed = r->body ? post : get;
-    const size_t fixed_n = r->body ? sizeof(post) / sizeof(post[0]) : sizeof(get) / sizeof(get[0]);
+    static const wchar_t* const big[] = {L"-s", L"-S", L"-L", L"--connect-timeout", L"20", L"--max-time",
+                                         L"" COVER_LARGE_SECONDS, L"--speed-limit", L"1000", L"--speed-time",
+                                         L"30", L"--proto", L"=https", L"--proto-redir", L"=https", L"-o"};
+    static const wchar_t* const local[] = {L"-s", L"-S", L"--max-time", L"" COVER_LARGE_SECONDS,
+                                           L"--proto", L"=http", L"-o"};
+    const int near_by = r->large && cover_url_is_local(r->url);
+    const wchar_t* const* fixed = r->body ? post : near_by ? local : r->large ? big : get;
+    const size_t fixed_n = r->body ? sizeof(post) / sizeof(post[0])
+                         : near_by ? sizeof(local) / sizeof(local[0])
+                         : r->large ? sizeof(big) / sizeof(big[0]) : sizeof(get) / sizeof(get[0]);
     /* `dest` of a plain request is read the way fopen reads it, so both name
-     * the same file. A posted file and its answer are UTF-8. */
-    const UINT page = r->body ? CP_UTF8 : AreFileApisANSI() ? CP_ACP : CP_OEMCP;
+     * the same file. A posted file and its answer, and a large download, are
+     * UTF-8. */
+    const UINT page = r->body || r->large ? CP_UTF8 : AreFileApisANSI() ? CP_ACP : CP_OEMCP;
+    DWORD waited = 0;
     wchar_t cmd[4096];
     wchar_t wdest[COVER_PATH_CAP + 8];
     wchar_t wcode[COVER_PATH_CAP + 16];
@@ -396,6 +429,13 @@ static int cover_run_tool(const wchar_t* tool, const cover_request* r) {
         out_name = cover_leaf(wdest);
         at_body[0] = L'@';
         wcscpy(at_body + 1, cover_leaf(wbody));
+    } else if (r->large) {
+        const size_t n = (size_t)(cover_leaf(wdest) - wdest); /* the same, for its one file */
+        if (n == 0) return 0;
+        memcpy(wdir, wdest, n * sizeof(wchar_t));
+        wdir[n] = L'\0';
+        dir = wdir;
+        out_name = cover_leaf(wdest);
     }
 
     cmd[0] = L'\0';
@@ -437,7 +477,11 @@ static int cover_run_tool(const wchar_t* tool, const cover_request* r) {
     si.hStdError = nul;
     memset(&pi, 0, sizeof(pi));
     if (CreateProcessW(tool, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, dir, &si, &pi)) {
-        if (WaitForSingleObject(pi.hProcess, r->body ? COVER_SEND_WAIT_MS : COVER_WAIT_MS) == WAIT_OBJECT_0) {
+        DWORD ended;
+        while ((ended = WaitForSingleObject(pi.hProcess, 50)) == WAIT_TIMEOUT &&
+               waited < (DWORD)cover_wait_ms(r) && !cover_stopped(r))
+            waited += 50;
+        if (ended == WAIT_OBJECT_0) {
             ok = GetExitCodeProcess(pi.hProcess, &exit_code) && exit_code == 0;
         } else {
             TerminateProcess(pi.hProcess, 1);
@@ -524,9 +568,10 @@ static char** cover_host_env(void) {
 /* Starts `tool` with the fixed argument list and waits for it. Returns 1 when
  * it ran and ended with exit code 0. */
 static int cover_run_tool(const char* tool, const cover_request* r) {
-    char* argv[24];
+    char* argv[28];
     char at_body[COVER_PATH_CAP + 8];
-    const int wait_ms = r->body ? COVER_SEND_WAIT_MS : COVER_WAIT_MS;
+    const int wait_ms = cover_wait_ms(r);
+    const int near_by = r->large && cover_url_is_local(r->url);
 #if !defined(__ANDROID__) || __ANDROID_API__ >= 28
     posix_spawn_file_actions_t actions;
 #endif
@@ -552,15 +597,23 @@ static int cover_run_tool(const char* tool, const cover_request* r) {
         argv[i++] = (char*)r->type;
         argv[i++] = (char*)"--data-binary";
         argv[i++] = at_body;
-    } else {
+    } else if (!near_by) {
         argv[i++] = (char*)"-L";
         argv[i++] = (char*)"--proto-redir";
         argv[i++] = (char*)"=https";
     }
+    if (r->large && !near_by) {
+        argv[i++] = (char*)"--connect-timeout";
+        argv[i++] = (char*)"20";
+        argv[i++] = (char*)"--speed-limit";
+        argv[i++] = (char*)"1000";
+        argv[i++] = (char*)"--speed-time";
+        argv[i++] = (char*)"30";
+    }
     argv[i++] = (char*)"--max-time";
-    argv[i++] = (char*)(r->body ? COVER_SEND_SECONDS : "20");
+    argv[i++] = (char*)(r->body ? COVER_SEND_SECONDS : r->large ? COVER_LARGE_SECONDS : "20");
     argv[i++] = (char*)"--proto";
-    argv[i++] = (char*)"=https";
+    argv[i++] = (char*)(near_by ? "=http" : "=https");
     argv[i++] = (char*)"-o";
     argv[i++] = (char*)r->dest;
     argv[i++] = (char*)"-w";
@@ -620,7 +673,7 @@ static int cover_run_tool(const char* tool, const cover_request* r) {
 
         if (ended == pid) break;
         if (ended < 0 && errno != EINTR) return 0;
-        if (waited >= wait_ms) {
+        if (waited >= wait_ms || cover_stopped(r)) {
             kill(pid, SIGKILL);
             while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
             }
@@ -640,7 +693,7 @@ static int cover_run_tool(const char* tool, const cover_request* r) {
  * has no fixed path in it. */
 static int cover_fetch_with(const cover_tool_char* tool, const char* url, const char* dest) {
     char code_path[COVER_PATH_CAP + 8];
-    cover_request r = {url, dest, code_path, NULL, NULL};
+    cover_request r = {url, dest, code_path, NULL, NULL, 0, NULL, NULL};
     int ran, code;
 
     if (!cover_url_is_plain(url) || !dest || !dest[0] || strlen(dest) >= COVER_PATH_CAP) return 2;
@@ -689,7 +742,7 @@ static int cover_take_code(const char* path) {
 static int cover_send_with(const cover_tool_char* tool, const char* url, const char* file,
                            const char* type, const char* answer) {
     char code_path[COVER_PATH_CAP + 8];
-    cover_request r = {url, answer, code_path, file, type};
+    cover_request r = {url, answer, code_path, file, type, 0, NULL, NULL};
     int ran, code;
 
     if (!cover_url_is_plain(url) || !file || !file[0] || strlen(file) >= COVER_PATH_CAP || !answer ||
@@ -706,6 +759,40 @@ int launcher_cover_send_curl(const char* url, const char* file, const char* type
 
     if (!cover_tool_path(tool, COVER_TOOL_CAP)) return -1;
     return cover_send_with(tool, url, file, type, answer);
+}
+
+static void cover_remove_utf8(const char* path) {
+#ifdef _WIN32
+    wchar_t wide[COVER_PATH_CAP + 16];
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, (int)(sizeof(wide) / sizeof(wide[0])))) _wremove(wide);
+#else
+    remove(path);
+#endif
+}
+
+static int cover_download_with(const cover_tool_char* tool, const char* url, const char* dest,
+                               int (*stop)(void* ctx), void* ctx) {
+    char code_path[COVER_PATH_CAP + 8];
+    cover_request r = {url, dest, code_path, NULL, NULL, 1, stop, ctx};
+    int ran, code;
+
+    if ((!cover_url_is_plain(url) && !cover_url_is_local(url)) || !dest || !dest[0] ||
+        strlen(dest) >= COVER_PATH_CAP)
+        return 2;
+    snprintf(code_path, sizeof(code_path), "%s.code", dest);
+    cover_remove_utf8(dest);
+    ran = cover_run_tool(tool, &r);
+    code = cover_take_code(code_path);
+    if (ran && code == 200) return 0;
+    cover_remove_utf8(dest);
+    return (ran && code == 404) ? 1 : 2;
+}
+
+int launcher_cover_download_curl(const char* url, const char* dest, int (*stop)(void* ctx), void* ctx) {
+    cover_tool_char tool[COVER_TOOL_CAP];
+
+    if (!cover_tool_path(tool, COVER_TOOL_CAP)) return 3;
+    return cover_download_with(tool, url, dest, stop, ctx);
 }
 
 int launcher_cover_tool_available(void) {

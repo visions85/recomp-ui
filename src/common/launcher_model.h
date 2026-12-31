@@ -1250,6 +1250,10 @@ int  launcher_model_game_choice_count(const LauncherModel* m);
 int  launcher_model_game_choice(const LauncherModel* m, int index);
 const char* launcher_model_game_choice_locked(const LauncherModel* m, int index);
 bool launcher_model_choose_game_choice(LauncherModel* m, int index, int value);
+// The host's update (GameInfo.update_check). IDLE without one, and in a running
+// game. While it is busy, and once the new version is in place, nothing starts.
+void launcher_model_update_status(const LauncherModel* m, RecompLauncherCUpdateStatus* out);
+bool launcher_model_update_blocks_play(const LauncherModel* m);
 void launcher_model_refresh_game_files(LauncherModel* m);
 bool launcher_model_choose_game_file(LauncherModel* m, int index, const char* path);
 int launcher_model_select_card_path(LauncherModel* m, int slot, const char* path,

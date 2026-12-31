@@ -1861,10 +1861,27 @@ typedef struct RecompLauncherCGameFiles {
 #define RECOMP_LAUNCHER_HAS_OPTIONAL_GAME_FILES 1
 #define RECOMP_LAUNCHER_HAS_GAME_CHOICES 1
 
+/* What the host's update does now (RecompLauncherCUpdateCheck.status). */
+typedef enum RecompLauncherCUpdateState {
+    RECOMP_LAUNCHER_UPDATE_IDLE = 0, /* nothing: the line tells about `newer` */
+    RECOMP_LAUNCHER_UPDATE_BUSY,     /* it runs: `text` says at what, PLAY and NETPLAY wait */
+    RECOMP_LAUNCHER_UPDATE_FAILED,   /* it ended without a new version: `text` says why */
+    RECOMP_LAUNCHER_UPDATE_CLOSE,    /* the new version is in place: the launcher closes, as by its
+                                      * window's close box, and the host starts it */
+    RECOMP_LAUNCHER_UPDATE_DONE      /* this is the first start after an update: `text` says so */
+} RecompLauncherCUpdateState;
+typedef struct RecompLauncherCUpdateStatus {
+    int state;                         /* RecompLauncherCUpdateState */
+    const char* text;                  /* UTF-8, the host's; may be NULL for IDLE and CLOSE */
+    float fraction;                    /* BUSY: 0 to 1, below 0 when it is not known */
+    int can_stop;                      /* BUSY: `stop` works now */
+} RecompLauncherCUpdateStatus;
+
 /* A newer release of the title (GameInfo.update_check). The host looks for it,
  * in its own way and without blocking; the launcher only tells the player, in
  * one line over the dashboard, and opens a page when asked. It downloads
- * nothing and makes no request of its own. */
+ * nothing and makes no request of its own. A host that can put the new version
+ * in place itself says so with `install`: the line then has a button for it. */
 typedef struct RecompLauncherCUpdateCheck {
     void* ctx;
     /* Required. The newer release's version, e.g. "1.2.3", or NULL while there
@@ -1880,8 +1897,17 @@ typedef struct RecompLauncherCUpdateCheck {
      * page. The host remembers it. */
     int  (*enabled_get)(void* ctx);
     void (*enabled_set)(void* ctx, int enabled);
+    /* Optional, the first three or none: "Update now". can_install: 1 when the
+     * host can put VERSION in place here. install starts that and returns at
+     * once; the player asked for it. status is read every frame, on the UI
+     * thread. stop (may be NULL) ends a running one, as soon as it can. */
+    int  (*can_install)(void* ctx, const char* version);
+    void (*install)(void* ctx, const char* version);
+    void (*status)(void* ctx, RecompLauncherCUpdateStatus* out);
+    void (*stop)(void* ctx);
 } RecompLauncherCUpdateCheck;
 #define RECOMP_LAUNCHER_HAS_UPDATE_CHECK 1
+#define RECOMP_LAUNCHER_HAS_UPDATE_INSTALL 1
 
 // One Transfer Pak slot's inspection result (filled by the tpak_inspect
 // callback below). The HOST owns all cartridge knowledge — header sniffing,

@@ -54,6 +54,13 @@ static int choice_get(void* ctx, int i) { (void)ctx; return chosen[i]; }
 static void choice_set(void* ctx, int i, int v) { (void)ctx; chosen[i] = v; ++sets; }
 static const char* choice_locked(void* ctx, int i) { (void)ctx; return i == 1 ? choice_lock : NULL; }
 
+/* The host's update (GameInfo.update_check): PLAY waits while it runs. */
+static int update_state;
+static const char* newer(void* ctx) { (void)ctx; return "1.2.4"; }
+static int can_install(void* ctx, const char* version) { (void)ctx; (void)version; return 1; }
+static void install(void* ctx, const char* version) { (void)ctx; (void)version; }
+static void status(void* ctx, RecompLauncherCUpdateStatus* out) { (void)ctx; out->state = update_state; out->text = "."; }
+
 static LauncherModel m;
 int main(void) {
     static const char* const patterns[] = { "*.nes" };
@@ -102,6 +109,25 @@ int main(void) {
     expect(!strstr(m.rom_full, "both"), "only the boot row is the ROM");
     expect(launcher_model_choose_game_file(&m, 1, "/boot.nes") && !strcmp(m.rom_full, "/boot.nes"), "the boot row's file is the ROM");
     expect(launcher_model_game_files_missing(&m) == 0, "nothing missing");
+
+    static RecompLauncherCUpdateCheck update = { .newer = newer, .page_url = "https://example.org/", .can_install = can_install, .install = install };
+    m.setup_bios_ok = true; m.rom_present = true; snprintf(m.rom_size, sizeof(m.rom_size), "1 KB");
+    const bool ready = launcher_model_can_launch(&m);
+    m.update_check = &update;
+    update_state = RECOMP_LAUNCHER_UPDATE_BUSY;
+    expect(ready && launcher_model_can_launch(&m), "an update check that cannot install blocks nothing");
+    update.status = status;
+    expect(launcher_model_update_blocks_play(&m) && !launcher_model_can_launch(&m), "an update runs: PLAY waits");
+    update_state = RECOMP_LAUNCHER_UPDATE_CLOSE;
+    expect(!launcher_model_can_launch(&m), "the new version is in place: PLAY waits");
+    m.in_session = true;
+    expect(!launcher_model_update_blocks_play(&m), "a running game knows of no update");
+    m.in_session = false;
+    update_state = RECOMP_LAUNCHER_UPDATE_FAILED;
+    expect(launcher_model_can_launch(&m), "it failed: PLAY is back");
+    update_state = RECOMP_LAUNCHER_UPDATE_DONE;
+    expect(launcher_model_can_launch(&m), "the first start of a new version plays");
+    m.update_check = NULL;
 
     static char longest[1100];
     memset(longest, 'a', sizeof(longest) - 1);

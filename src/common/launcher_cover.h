@@ -95,6 +95,19 @@ int launcher_cover_fetch_curl(void* ctx, const char* url, const char* dest);
  * A redirect is not followed: it is an answer like any other. */
 int launcher_cover_send_curl(const char* url, const char* file, const char* type, const char* answer);
 
+/* Gets `url` into `dest`, a file that may take a while: a download of the
+ * title's own, not on the program's thread. Returns what
+ * launcher_cover_fetch_curl returns. It may take an hour as long as something
+ * arrives; 30 s with less than 1000 bytes each end it. `stop` (may be NULL) is
+ * asked every 50 ms on this thread, and a nonzero answer ends the download.
+ * `dest` grows while curl writes it, so its size is the progress.
+ *
+ * `dest` is UTF-8 on every system; on Windows curl starts in its folder, and
+ * its own name is plain ASCII, as for launcher_cover_send_curl. `url` is a
+ * plain https address or, for a title's own tests, one that starts with
+ * "http://127.0.0.1:PORT/". */
+int launcher_cover_download_curl(const char* url, const char* dest, int (*stop)(void* ctx), void* ctx);
+
 /* 1 when launcher_cover_fetch_curl has a curl to start on this system. No
  * process is started to find out: Windows and macOS test the file, Linux
  * searches PATH for an executable file named curl. */
