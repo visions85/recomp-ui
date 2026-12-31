@@ -14984,12 +14984,21 @@ const LauncherPanel kPanelRegistry[] = {
 // always has clearance below the divider — Settings has less body content, and
 // a cursor-relative footer let the glow ride up into the rule.
 // A newer release (GameInfo.update_check): one line over the dashboard's cards,
-// with the page to get it from. Not in a running game, which it cannot replace.
+// with the page to get it from, or a button that puts it in place where the host
+// can do that. Not in a running game, which it cannot replace.
 static void draw_update_line(LauncherModel* m, const LauncherTheme& th) {
     const RecompLauncherCUpdateCheck* u = m->update_check;
     if (!u || !u->newer || !u->page_url || m->in_session) return;
     const char* version = u->newer(u->ctx);
-    if (!version || !version[0]) return;
+    if (version && !version[0]) version = nullptr;
+    RecompLauncherCUpdateStatus now;
+    launcher_model_update_status(m, &now);
+    const bool told = now.text && now.text[0];
+    const bool busy = now.state == RECOMP_LAUNCHER_UPDATE_BUSY || now.state == RECOMP_LAUNCHER_UPDATE_CLOSE;
+    const bool wrong = now.state == RECOMP_LAUNCHER_UPDATE_FAILED && told;
+    // The first start of a new version says so, unless the next one is out already.
+    const bool done = now.state == RECOMP_LAUNCHER_UPDATE_DONE && told && !version;
+    if (!version && !busy && !wrong && !done) return;
     static bool failed;   // no browser came: the address itself, to type
 #if defined(__ANDROID__)
     const float btn_h = px(38);   // for a finger
@@ -14999,21 +15008,38 @@ static void draw_update_line(LauncherModel* m, const LauncherTheme& th) {
     const float pad = px(8), gap = px(8), h = btn_h + pad * 2.0f;
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float full = ImGui::GetContentRegionAvail().x;
+    const ImVec2 end(at.x + full, at.y + h);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(at, ImVec2(at.x + full, at.y + h), imcol(th.accent2, 0.12f), px(6));
-    dl->AddRect(at, ImVec2(at.x + full, at.y + h), imcol(th.accent2, 0.6f), px(6));
+    dl->AddRectFilled(at, end, imcol(th.accent2, 0.12f), px(6));
+    if (busy && now.fraction > 0.0f) {   // how far it is, behind the text
+        dl->PushClipRect(at, ImVec2(at.x + full * std::min(now.fraction, 1.0f), end.y), true);
+        dl->AddRectFilled(at, end, imcol(th.accent2, 0.35f), px(6));
+        dl->PopClipRect();
+    }
+    dl->AddRect(at, end, imcol(th.accent2, 0.6f), px(6));
 
-    const char* open_label = ui_text("Download page");
-    const char* skip_label = ui_text("Skip this version");
-    const float btn_pad = px(14) * 2.0f;
-    const float open_w = ImGui::CalcTextSize(open_label).x + btn_pad;
-    const float skip_w = u->skip ? ImGui::CalcTextSize(skip_label).x + btn_pad : 0.0f;
-    const float buttons = open_w + (u->skip ? gap + skip_w : 0.0f);
+    const bool install = version && !busy && u->can_install && u->install && u->status &&
+                         u->can_install(u->ctx, version);
+    enum { INSTALL, PAGE, SKIP, STOP, BUTTONS };
+    struct { const char* label; bool shown; float w; } button[BUTTONS] = {
+        { wrong ? ui_text("Try again") : ui_text("Update now"), install, 0.0f },
+        { done || (install && !wrong) ? ui_text("What's new") : ui_text("Download page"), !busy, 0.0f },
+        { ui_text("Skip this version"), version && !busy && !wrong && u->skip, 0.0f },
+        { ui_text("Stop"), busy && now.can_stop && u->stop, 0.0f } };
+    float buttons = 0.0f;
+    for (auto& b : button) {
+        if (!b.shown) continue;
+        b.w = ImGui::CalcTextSize(b.label).x + px(14) * 2.0f;
+        buttons += b.w + (buttons > 0.0f ? gap : 0.0f);
+    }
 
     char text[320], shown[320];
     const char* own = recomp_launcher_get_game_version();
-    if (failed)
+    const bool offer = !busy && !wrong && !done;
+    if (failed && !busy)
         std::snprintf(text, sizeof(text), "No browser opened. The page is %s", u->page_url);
+    else if (!offer)
+        std::snprintf(text, sizeof(text), "%s", told ? now.text : "");
     else if (own[0])
         std::snprintf(text, sizeof(text), "Version %s is out. You have %s.", version, own);
     else
@@ -15023,29 +15049,37 @@ static void draw_update_line(LauncherModel* m, const LauncherTheme& th) {
     ImGui::SetCursorScreenPos(ImVec2(at.x + pad * 1.5f, text_y));
     elide_right(text, room, shown, sizeof(shown));
     ImGui::TextUnformatted(shown);
+    if (std::strcmp(text, shown) != 0 && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
     const float used = ImGui::GetItemRectSize().x + px(10);
     // The note only where it fits: the page says the same.
-    if (!failed && u->note && u->note[0] && used + ImGui::CalcTextSize(u->note).x <= room) {
+    if (offer && !failed && !install && u->note && u->note[0] &&
+        used + ImGui::CalcTextSize(u->note).x <= room) {
         ImGui::SetCursorScreenPos(ImVec2(at.x + pad * 1.5f + used, text_y));
         ImGui::TextColored(col(th.text_muted), "%s", u->note);
     }
-    ImGui::SetCursorScreenPos(ImVec2(at.x + full - pad - buttons, at.y + pad));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                         ImVec2(px(8), (btn_h - ImGui::GetTextLineHeight()) * 0.5f));
-    if (ImGui::Button(open_label, ImVec2(open_w, btn_h))) {
+    float x = end.x - pad - buttons;
+    for (int i = 0; i < BUTTONS; ++i) {
+        if (!button[i].shown) continue;
+        ImGui::SetCursorScreenPos(ImVec2(x, at.y + pad));
+        x += button[i].w + gap;
+        const bool clicked = ImGui::Button(button[i].label, ImVec2(button[i].w, btn_h));
+        if (i == PAGE && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", u->page_url);
+        if (!clicked) continue;
+        if (i == INSTALL) { failed = false; u->install(u->ctx, version); }
+        else if (i == SKIP) u->skip(u->ctx, version);
+        else if (i == STOP) u->stop(u->ctx);
+        else {
 #if defined(LNG_SDL3)
-        failed = !SDL_OpenURL(u->page_url);
+            failed = !SDL_OpenURL(u->page_url);
 #else
-        failed = SDL_OpenURL(u->page_url) != 0;
+            failed = SDL_OpenURL(u->page_url) != 0;
 #endif
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", u->page_url);
-    if (u->skip) {
-        ImGui::SameLine(0, gap);
-        if (ImGui::Button(skip_label, ImVec2(skip_w, btn_h))) u->skip(u->ctx, version);
+        }
     }
     ImGui::PopStyleVar();
-    ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + h));
+    ImGui::SetCursorScreenPos(ImVec2(at.x, end.y));
     ImGui::Dummy(ImVec2(0, px(4)));
 }
 
@@ -15102,7 +15136,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
             upd->enabled_set(upd->ctx, on ? 1 : 0);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
             ImGui::SetTooltip("%s", ui_text("When the launcher opens, look for a newer version. "
-                                            "Nothing is downloaded by itself."));
+                                            "Nothing is downloaded before you say so."));
     }
     if (m->view == LNG_VIEW_LOBBY) {
         draw_lobby_footer(m, th, origin, cta_y, play_h, fullw);
@@ -15346,11 +15380,14 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         const float net_w = px(170.0f);
         ImGui::SetCursorScreenPos(ImVec2(play_x - net_w - px(12.0f), cta_y));
         const int files_missing = launcher_model_game_files_missing(m);
-        ImGui::BeginDisabled(files_missing > 0);
+        const bool updating = launcher_model_update_blocks_play(m);
+        ImGui::BeginDisabled(files_missing > 0 || updating);
         const bool net_clicked = ImGui::Button(ui_text("NETPLAY"), ImVec2(net_w, play_h));
         ImGui::EndDisabled();
         if (files_missing > 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", ui_text("Select the missing game files first"));
+        else if (updating && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", ui_text("Wait for the update, or stop it"));
         if (net_clicked) {
             /* The fork first. Connecting used to start here, which meant a LAN
              * player dialled a lobby server they were never going to use --
@@ -15394,6 +15431,8 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         const char* noun = m->rom_noun ? m->rom_noun : "ROM";
         if (launcher_model_game_files_missing(m) > 0) {
             ImGui::SetTooltip("%s", ui_text("Select the missing game files first"));
+        } else if (launcher_model_update_blocks_play(m)) {
+            ImGui::SetTooltip("%s", ui_text("Wait for the update, or stop it"));
         } else if (m->bios_name && launcher_model_bios_missing(m)) {
             ImGui::SetTooltip("Select the %s first", m->bios_name);
         } else if (m->has_bios && !m->setup_bios_ok &&
@@ -17686,6 +17725,14 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
             if (launch_commit.job.pending()) launch_commit.close_requested = true;
             else if (m->setup_preparing) p->should_quit = true;
             else { p->should_quit = true; break; }
+        }
+
+        /* The host has put a new version in place and starts it when this window
+         * is gone. PLAY has waited for it, so no launch is under way. */
+        if (!launch_commit.job.pending()) {
+            RecompLauncherCUpdateStatus update;
+            launcher_model_update_status(m, &update);
+            if (update.state == RECOMP_LAUNCHER_UPDATE_CLOSE) p->should_quit = true;
         }
 
         SDL_Event ev;

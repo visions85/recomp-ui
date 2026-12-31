@@ -3699,6 +3699,7 @@ bool launcher_model_can_launch(const LauncherModel* m) {
     } else if (launcher_model_tpak_blocking_port(m) >= 0) return false;
     if (launcher_model_host_card_blocking_slot(m) >= 0) return false;
     if (launcher_model_game_files_missing(m) > 0) return false;
+    if (launcher_model_update_blocks_play(m)) return false;
     return true;
 }
 
@@ -4484,6 +4485,19 @@ int launcher_model_game_files_missing(const LauncherModel* m) {
     for (int i = launcher_model_game_file_count(m); i-- > 0;)
         missing += !m->game_file[i].ok;
     return missing;
+}
+
+void launcher_model_update_status(const LauncherModel* m, RecompLauncherCUpdateStatus* out) {
+    const RecompLauncherCUpdateCheck* u = m ? m->update_check : NULL;
+    memset(out, 0, sizeof(*out));
+    out->fraction = -1.0f;
+    if (u && u->can_install && u->install && u->status && !m->in_session) u->status(u->ctx, out);
+}
+
+bool launcher_model_update_blocks_play(const LauncherModel* m) {
+    RecompLauncherCUpdateStatus s;
+    launcher_model_update_status(m, &s);
+    return s.state == RECOMP_LAUNCHER_UPDATE_BUSY || s.state == RECOMP_LAUNCHER_UPDATE_CLOSE;
 }
 
 void launcher_model_refresh_game_files(LauncherModel* m) {
