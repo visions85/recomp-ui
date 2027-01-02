@@ -3173,7 +3173,7 @@ static int lm_running_exe_dir(char* out, size_t cap) {
     {
         char mod[1024];
         char* slash;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(__SWITCH__)
         /* /proc/self/exe is Android's own app_process; the host names the
          * folder its files are in the way an AppImage does. */
         const char* outer = getenv("APPIMAGE");
