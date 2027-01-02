@@ -437,6 +437,10 @@ void launcher_platform_refresh_metrics(LauncherPlatform* p) {
         if (s > fit) s = fit;
     }
 #endif
+#if defined(__SWITCH__)
+    /* One screen, seen from the hand or across a room: the layout always has the same 720 rows. */
+    if (p->pixel_h > 0) s = (float)p->pixel_h / 720.0f;
+#endif
     forced = forced_display_scale();
     if (forced > 0.0f) s = forced;
 

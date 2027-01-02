@@ -832,6 +832,8 @@ void launcher_set_android_open_folder_picker(LauncherAndroidOpenFolder open_fold
 bool launcher_native_file_picker_available(void) {
 #if defined(__ANDROID__)
     return android_open_file != NULL;
+#elif defined(__SWITCH__)
+    return false;   /* the system has none: the built-in browser */
 #elif defined(__linux__)
     return linux_have_cmd("zenity") || linux_have_cmd("kdialog");
 #else

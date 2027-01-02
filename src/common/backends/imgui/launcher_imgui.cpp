@@ -42,8 +42,13 @@
 #include "launcher_sdlcompat.h"   // pulls the right SDL header + event shim
 
 #include "imgui.h"
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(__SWITCH__)
 #include "imgui_touch.h"
+#endif
+#if defined(__SWITCH__)
+// The system's keyboard, over the whole screen, until it is done. HEAD says what
+// for; TEXT is kept when the player cancels (false). The program has it.
+extern "C" bool recomp_switch_keyboard(const char* head, char* text, size_t cap);
 #endif
 #include "consoles/ps2/ps2_background.hpp"
 #include "launcher_nav.h"
@@ -1601,7 +1606,7 @@ static void apply_theme_style(const LauncherTheme& th) {
     style.WindowPadding  = ImVec2(th.spacing_lg, th.spacing_lg);
     style.FramePadding   = ImVec2(th.spacing_md, th.spacing_sm);
     style.ItemSpacing    = ImVec2(th.spacing_md, th.spacing_sm);
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(__SWITCH__)
     style.TouchExtraPadding = ImVec2(5.0f, 5.0f);
     style.ScrollbarSize = 24.0f;
 #endif
@@ -4249,7 +4254,12 @@ void draw_source_selectables(LauncherModel* m, int p) {
         if (ImGui::Selectable(ui_text("Keyboard"), kb))
             launcher_model_set_mouse_source(m, 0);
     } else {
-        if (ImGui::Selectable(ui_text(launcher_keyboard_source_name(p)), m->s.player_src[p] == 1)) {
+#if defined(__SWITCH__)   // no keyboard there
+        const bool keyboard = false;
+#else
+        const bool keyboard = true;
+#endif
+        if (keyboard && ImGui::Selectable(ui_text(launcher_keyboard_source_name(p)), m->s.player_src[p] == 1)) {
             choose(1, 0, nullptr, nullptr);
             if (psx) launcher_binds_refresh(m);
         }
@@ -6598,6 +6608,18 @@ const char* settings_key_label(int scancode) {
 static const char* settings_pad_button_label(int code) {
     const char* name = SDL_GetGamepadStringForButton((LNG_GamepadButton)code);
     if (!name || !name[0]) return "button";
+#if defined(__SWITCH__)   // what is on them
+    if (!std::strcmp(name, "a")) return "A";
+    if (!std::strcmp(name, "b")) return "B";
+    if (!std::strcmp(name, "x")) return "X";
+    if (!std::strcmp(name, "y")) return "Y";
+    if (!std::strcmp(name, "back")) return "Minus";
+    if (!std::strcmp(name, "start")) return "Plus";
+    if (!std::strcmp(name, "leftstick")) return "left stick";
+    if (!std::strcmp(name, "rightstick")) return "right stick";
+    if (!std::strcmp(name, "leftshoulder")) return "L";
+    if (!std::strcmp(name, "rightshoulder")) return "R";
+#endif
     if (!std::strcmp(name, "back")) return "select";
     if (!std::strcmp(name, "leftstick")) return "l3";
     if (!std::strcmp(name, "rightstick")) return "r3";
@@ -6607,7 +6629,8 @@ static const char* settings_pad_button_label(int code) {
 }
 
 static bool settings_pad_button_is_select(int code) {
-    return std::strcmp(settings_pad_button_label(code), "select") == 0;
+    const char* name = SDL_GetGamepadStringForButton((LNG_GamepadButton)code);
+    return name && std::strcmp(name, "back") == 0;
 }
 
 static int button_mask_count(uint32_t mask) {
@@ -6663,6 +6686,10 @@ void settings_pad_label(int binding, char* out, size_t capacity, int family = 0)
         if (LNG_PAD_FAMILY_IS_PS(family) && positive && name &&
             (!std::strcmp(name, "lefttrigger") || !std::strcmp(name, "righttrigger")))
             snprintf(text, sizeof text, "%s", name[0] == 'l' ? "L2" : "R2");
+#if defined(__SWITCH__)
+        else if (positive && name && (!std::strcmp(name, "lefttrigger") || !std::strcmp(name, "righttrigger")))
+            snprintf(text, sizeof text, "%s", name[0] == 'l' ? "ZL" : "ZR");
+#endif
         else
             snprintf(text, sizeof text, "%s%c",
                      (name && name[0]) ? name : "axis", positive ? '+' : '-');
@@ -14921,7 +14948,7 @@ void panel_files_draw(LauncherModel* m, const LauncherTheme* th) {
         ImGui::PopStyleColor();
     }
     const char* locked = files.locked ? files.locked(files.ctx) : nullptr;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(__SWITCH__)
     const float btn_w = px(96), btn_h = px(38);   // for a finger
 #else
     const float btn_w = px(84), btn_h = px(24);
@@ -15042,7 +15069,7 @@ static void draw_update_line(LauncherModel* m, const LauncherTheme& th) {
     const bool done = now.state == RECOMP_LAUNCHER_UPDATE_DONE && told && !version;
     if (!version && !busy && !wrong && !done) return;
     static bool failed;   // no browser came: the address itself, to type
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(__SWITCH__)
     const float btn_h = px(38);   // for a finger
 #else
     const float btn_h = px(28);
@@ -16746,7 +16773,7 @@ void draw_skip_modal(LauncherModel* m) {
     if (ImGui::BeginPopupModal("Skip the launcher on boot?", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextWrapped("The launcher will no longer appear - the game boots straight in. "
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__SWITCH__)
                            "To bring it back, open the menu in the game and look under System.");
 #else
                            "Run with \"--launcher\" to bring it back.");
@@ -17587,7 +17614,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
      * KEY would have to be physically held, and the window would not have
      * focus to receive it. */
     s_pad_nav_armed = false;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(__SWITCH__)
     io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
 #endif
     io.IniFilename = nullptr;
@@ -17599,6 +17626,11 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     // simply keeps the default auto-visibility for the test hook.
     if (const char* nv = SDL_getenv("LNG_NAV_ALWAYS"); nv && nv[0] == '1')
         io.ConfigNavCursorVisibleAlways = true;
+#endif
+#if defined(__SWITCH__)
+    // A console is worked with its buttons: A presses what is picked from the
+    // first moment. Dear ImGui would wait for a direction before that.
+    io.ConfigNavCursorVisibleAlways = true;
 #endif
 
     // Force `th` to be materialized before the store. Under the host -Os build,
@@ -17964,14 +17996,33 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         LNG_ImplSDL_NewFrame();
         apply_logical_display(p);   // logical DisplaySize + pixel-density frame
         ImGui::NewFrame();
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(__SWITCH__)
         static ImGuiTouch touch;
         imgui_touch_frame(touch, px(1));
         // The system's keyboard, while a text field has the focus.
         static bool keyboard = false;
         if (io.WantTextInput != keyboard) {
             keyboard = io.WantTextInput;
+#if defined(__SWITCH__)
+            // It covers the screen until the text is there, which then is the
+            // field's, as if typed over what stood in it.
+            ImGuiInputTextState& field = ImGui::GetCurrentContext()->InputTextState;
+            if (keyboard && field.ID) {
+                static char text[1000];
+                SDL_strlcpy(text, field.TextA.Data ? field.TextA.Data : "", sizeof text);
+                const bool many = field.Flags & ImGuiInputTextFlags_Multiline;
+                const ImGuiKey last = !recomp_switch_keyboard("", text, sizeof text) ? ImGuiKey_Escape
+                                    : many ? ImGuiKey_None : ImGuiKey_Enter;
+                if (last != ImGuiKey_Escape) {
+                    field.SelectAll();
+                    if (text[0]) io.AddInputCharactersUTF8(text);
+                    else { io.AddKeyEvent(ImGuiKey_Delete, true); io.AddKeyEvent(ImGuiKey_Delete, false); }
+                }
+                if (last != ImGuiKey_None) { io.AddKeyEvent(last, true); io.AddKeyEvent(last, false); }
+            }
+#else
             if (keyboard) SDL_StartTextInput(); else SDL_StopTextInput();
+#endif
         }
 #endif
         if (m->fixed_controller && m->fixed_controller->test_input &&

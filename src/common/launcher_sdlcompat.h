@@ -11,8 +11,8 @@
 #if !defined(LNG_SDL3)
 // ---- map SDL3 spellings onto SDL2 -----------------------------------------
 
-// GL header (Android uses GLES; desktop SDL2 uses the system OpenGL header).
-#if defined(__ANDROID__)
+// GL header (Android and the Switch use GLES; desktop SDL2 uses the system OpenGL header).
+#if defined(__ANDROID__) || defined(__SWITCH__)
 #include <SDL_opengles2.h>
 #else
 #include <SDL_opengl.h>

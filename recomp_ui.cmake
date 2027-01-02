@@ -292,7 +292,7 @@ function(recomp_target_launcher_ui TGT)
     elseif(RECOMP_UI_LANGUAGE)
         recomp_target_launcher_language(${TGT} "${RECOMP_UI_LANGUAGE}")
     endif()
-    if(ANDROID)
+    if(ANDROID OR NINTENDO_SWITCH)
         target_compile_definitions(${TGT} PRIVATE
             LNG_GLES2=1
             IMGUI_IMPL_OPENGL_ES2=1)
@@ -318,6 +318,9 @@ function(recomp_target_launcher_ui TGT)
         find_library(RUI_LOG_LIBRARY log REQUIRED)
         target_link_libraries(${TGT} PRIVATE
             ${RUI_GLES2_LIBRARY} ${RUI_EGL_LIBRARY} ${RUI_LOG_LIBRARY})
+    elseif(NINTENDO_SWITCH)
+        # devkitPro's Mesa, static: the order matters to the linker.
+        target_link_libraries(${TGT} PRIVATE GLESv2 EGL glapi drm_nouveau)
     elseif(WIN32)
         # ws2_32: launcher_udp_port.c exclusive UDP bind probes for host lobby.
         target_link_libraries(${TGT} PRIVATE opengl32 ws2_32)
