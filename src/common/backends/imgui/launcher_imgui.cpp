@@ -15177,8 +15177,9 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
         if (ImGui::Checkbox(ui_text("Check for updates"), &on))
             upd->enabled_set(upd->ctx, on ? 1 : 0);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-            ImGui::SetTooltip("%s", ui_text("When the launcher opens, look for a newer version. "
-                                            "Nothing is downloaded before you say so."));
+            ImGui::SetTooltip("%s", upd->enabled_note ? upd->enabled_note
+                                                      : ui_text("When the launcher opens, look for a newer version. "
+                                                                "Nothing is downloaded before you say so."));
     }
     if (m->view == LNG_VIEW_LOBBY) {
         draw_lobby_footer(m, th, origin, cta_y, play_h, fullw);

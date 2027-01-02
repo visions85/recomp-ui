@@ -18,7 +18,9 @@ The host supplies a `RecompLauncherCUpdateCheck` descriptor. A host that leaves
 - `note` (optional) is a few words after the line. It is left out in a narrow window.
 - `skip` (optional) adds the "Skip this version" button. The host remembers it.
 - `enabled_get` and `enabled_set` (optional, both or neither) add a "Check for
-  updates" box to the Settings page. The host remembers it.
+  updates" box to the Settings page. The host remembers it. `enabled_note` (optional)
+  is the box's tooltip, for a host that looks or tells at another moment than when the
+  launcher opens.
 
 The line stays away while a game is running. "You have" needs the host's version
 (`recomp_launcher_set_game_version`). When no browser opens, the line shows the

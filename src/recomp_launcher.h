@@ -1897,6 +1897,9 @@ typedef struct RecompLauncherCUpdateCheck {
      * page. The host remembers it. */
     int  (*enabled_get)(void* ctx);
     void (*enabled_set)(void* ctx, int enabled);
+    /* Optional: what the box says under the mouse, for a host that looks (or
+     * tells) at another moment than when the launcher opens. NULL = that. */
+    const char* enabled_note;
     /* Optional, the first three or none: "Update now". can_install: 1 when the
      * host can put VERSION in place here. install starts that and returns at
      * once; the player asked for it. status is read every frame, on the UI
@@ -1908,6 +1911,7 @@ typedef struct RecompLauncherCUpdateCheck {
 } RecompLauncherCUpdateCheck;
 #define RECOMP_LAUNCHER_HAS_UPDATE_CHECK 1
 #define RECOMP_LAUNCHER_HAS_UPDATE_INSTALL 1
+#define RECOMP_LAUNCHER_HAS_UPDATE_ENABLED_NOTE 1
 
 // One Transfer Pak slot's inspection result (filled by the tpak_inspect
 // callback below). The HOST owns all cartridge knowledge — header sniffing,
